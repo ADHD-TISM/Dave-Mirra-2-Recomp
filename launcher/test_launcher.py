@@ -646,6 +646,42 @@ def test_packed_program_finds_chdread_beside_it(d):
             sys._MEIPASS = old[0]
 
 
+def test_packed_program_closes_the_game_when_its_starter_ends(d):
+    """RecompLauncher's Close Game ends only the packed program's starter (PyInstaller's bootloader): the program under
+    it asks the game to close then, and ends a game that does not close. A game that ends first is just waited for."""
+    if os.name != "nt":
+        print("skip test_packed_program_closes_the_game_when_its_starter_ends (needs Windows windows)")
+        return
+    import subprocess
+    import threading
+    import time
+    game = "import tkinter as tk; r = tk.Tk(); r.after(60000, r.destroy); r.mainloop()"
+    stuck = ("import tkinter as tk; r = tk.Tk(); r.protocol('WM_DELETE_WINDOW', lambda: None); "
+             "r.after(60000, r.destroy); r.mainloop()")
+    old = (os.getppid, bl.FROZEN, bl.CLOSE_WAIT)
+    bl.FROZEN, bl.CLOSE_WAIT = True, 3
+    try:
+        for code, want_rc, want_lines in ((game, 0, 1), (stuck, None, 2), ("import sys; sys.exit(3)", 3, 0)):
+            starter = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            proc = subprocess.Popen([sys.executable, "-c", code])
+            os.getppid = lambda: starter.pid
+            lines = []
+            if want_lines:
+                time.sleep(2)                                   # its window is up
+                threading.Timer(0.5, starter.kill).start()
+            t0 = time.time()
+            rc = bl.wait_for_game(proc, lines.append)
+            took = time.time() - t0
+            alive = starter.poll() is None
+            starter.kill()
+            starter.wait()
+            check(len(lines) == want_lines and (want_rc is None or rc == want_rc) and took < 8,
+                  (code[:30], rc, round(took, 1), lines))
+            check(alive == (want_lines == 0), "the starter is only ended by the test")
+    finally:
+        os.getppid, bl.FROZEN, bl.CLOSE_WAIT = old
+
+
 def test_parse_args_both_disc_forms(d):
     check(bl.parse_args(["--root", "R", "--disc=a b.cue", "run", "--frames", "600"]) ==
           ("R", "a b.cue", False, ["run", "--frames", "600"]), "disc= form")
