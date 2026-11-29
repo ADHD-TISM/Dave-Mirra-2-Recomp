@@ -665,6 +665,7 @@ def test_packed_program_closes_the_game_when_its_starter_ends(d):
                  ("does not close", stuck, None, 2, "ends"),
                  ("ends first", "import sys; sys.exit(3)", 3, 0, "stays"),
                  ("starter gone before the wait", game, 0, 1, "gone"),
+                 ("starter gone, a game with no window", "import time; time.sleep(60)", None, 2, "gone"),
                  ("no one reads the output", game, 0, 0, "bad log"),
                  ("does not close, no one reads the output", stuck, None, 0, "bad log"))
         for name, code, want_rc, want_lines, how in cases:
@@ -678,7 +679,6 @@ def test_packed_program_closes_the_game_when_its_starter_ends(d):
                     raise OSError(22, "Invalid argument")
             if how in ("ends", "bad log"):
                 time.sleep(2)   # its window is up ("gone": not yet, so the program must ask again once it is)
-            if how in ("ends", "bad log"):
                 threading.Timer(0.5, starter.kill).start()
             t0 = time.time()
             rc = bl.wait_for_game(proc, log)
