@@ -685,7 +685,9 @@ _chd_session = []      # Linux: the Paths of open_session, where chd_tool builds
 
 
 def chd_tool():
-    """chdread.exe (bmx2recomp/tools/chdread.c): packed into the program by build_exe.sh, or next to this file.
+    """chdread.exe (bmx2recomp/tools/chdread.c): next to the program (the release zip ships it beside the .exe, not
+    packed inside it: a program that unpacks and runs another one looks like a dropper to virus scanners), else
+    packed inside it (builds before 0.2.3), or next to this file for runs from source.
     Linux: work/chdread, built from the project with the system compiler the first time a .chd is read."""
     if not WIN:
         if not _chd_session:
@@ -706,11 +708,16 @@ def chd_tool():
                 raise ChdFail("could not build chdread: %s" % (r.stderr.strip()[-500:] or r.returncode))
             os.replace(out + ".tmp", out)
         return out
-    here = getattr(sys, "_MEIPASS", None) if FROZEN else os.path.dirname(os.path.abspath(__file__))
-    p = os.path.join(here or "", "chdread.exe")
-    if not os.path.isfile(p):
-        raise ChdFail("CHD images need chdread.exe next to the launcher (launcher/build_exe.sh builds it)")
-    return p
+    if FROZEN:
+        places = [os.path.dirname(os.path.abspath(sys.executable)), getattr(sys, "_MEIPASS", None)]
+    else:
+        places = [os.path.dirname(os.path.abspath(__file__))]
+    for here in places:
+        p = os.path.join(here or "", "chdread.exe")
+        if here and os.path.isfile(p):
+            return p
+    raise ChdFail("CHD images need chdread.exe next to the launcher (it comes in the release zip; "
+                  "launcher/build_exe.sh builds it)")
 
 
 def is_chd(path):

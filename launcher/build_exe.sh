@@ -5,7 +5,20 @@
 # DIST=<folder> builds into another folder.
 # RELEASE_TAG=<version> (launcher/release.sh sets it) packs that project version in: the setup step ("prepare")
 # then installs exactly it, not the newest one.
+# PYI_SRC=<a PyInstaller source tree> builds with that PyInstaller and its bootloader, built from source by
+# launcher/build_bootloader.sh (fewer false alarms from virus scanners than the prebuilt one). Without it, the
+# installed PyInstaller is used, as before. Windows releases only; it replaces any PYTHONPATH.
 set -e
+if [ -n "$PYI_SRC" ]; then
+    SRC_DIR=$(CDPATH= cd -- "$PYI_SRC" 2>/dev/null && pwd) || { echo "no folder $PYI_SRC" >&2; exit 2; }
+    PYI_SRC=$SRC_DIR   # absolute: the build below runs from another folder
+    [ -f "$PYI_SRC/PyInstaller/bootloader/Windows-64bit-intel/runw.exe" ] || { echo "no bootloader in $PYI_SRC (run launcher/build_bootloader.sh)" >&2; exit 2; }
+    PYTHONPATH=$(cygpath -w "$PYI_SRC" 2>/dev/null || echo "$PYI_SRC")
+    export PYTHONPATH
+    # fail rather than quietly build with the installed PyInstaller and its prebuilt bootloader
+    ${PYTHON:-python} -c 'import os, sys, PyInstaller; sys.exit(not os.path.samefile(os.path.dirname(PyInstaller.__file__), os.path.join(sys.argv[1], "PyInstaller")))' "$PYTHONPATH" \
+      || { echo "PyInstaller is not taken from $PYI_SRC" >&2; exit 2; }
+fi
 OUT=${DIST:-$(dirname "$0")/dist}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
@@ -14,13 +27,16 @@ WORK=../work/launcher_pyi
 mkdir -p "$WORK"
 WORK=$(CDPATH= cd -- "$WORK" && pwd)
 printf '%s\n' "$RELEASE_TAG" > "$WORK/release_tag.txt"   # empty without RELEASE_TAG: then the newest is taken
-# chdread.exe reads CHD images for the program (Python cannot decode them); also left next to bmx2launcher.py
-# for runs from source. Needs clang for Windows (llvm-mingw); CC=<compiler> picks another.
+# chdread.exe reads CHD images for the program (Python cannot decode them). It goes next to the program in OUT
+# (release.sh puts it in the zip), not packed inside it: a program that unpacks and runs another looks like a
+# dropper to virus scanners. Also left next to bmx2launcher.py for runs from source.
+# Needs clang for Windows (llvm-mingw); CC=<compiler> picks another.
 R=../bmx2recomp
 ${CC:-clang} -O2 -w -municode -static "$R/tools/chdread.c" "$R/runtime/chd_disc.c" "$R/third_party/libchdr_all.c" \
   -o "$WORK/chdread.exe"
 cp "$WORK/chdread.exe" chdread.exe
-# the licences of the code built into the program (libchdr and its codecs in chdread.exe, and Python), for
+cp "$WORK/chdread.exe" "$OUT/chdread.exe"
+# the licences of the code built into the program and chdread.exe (libchdr and its codecs, and Python), for
 # THIRD_PARTY_NOTICES.txt: packed into the program and put next to it (release.sh adds it to the zip)
 ${PYTHON:-python} -I - "$R/third_party/libchdr" "$WORK/THIRD_PARTY_NOTICES.txt" <<'EOF'
 import os, re, sys
@@ -44,12 +60,12 @@ if not os.path.isfile(py):
 with open(py, encoding="utf-8", errors="replace") as f:
     parts.append(("Python %d.%d (the program runs on it)" % sys.version_info[:2], f.read().strip()))
 with open(out, "w", encoding="utf-8", newline="\r\n") as f:
-    f.write("Dave Mirra Freestyle BMX 2.exe contains the following third-party code.\n")
+    f.write("Dave Mirra Freestyle BMX 2.exe and chdread.exe contain the following third-party code.\n")
     for name, text in parts:
         f.write("\n" + "=" * 78 + "\n" + name + "\n" + "=" * 78 + "\n\n" + text + "\n")
 EOF
 cp "$WORK/THIRD_PARTY_NOTICES.txt" "$OUT/THIRD_PARTY_NOTICES.txt"
 ${PYTHON:-python} -m PyInstaller --onefile --windowed --noconfirm --clean --name "Dave Mirra Freestyle BMX 2" \
-  --add-data "$WORK/release_tag.txt:." --add-binary "$WORK/chdread.exe:." --add-data "$WORK/THIRD_PARTY_NOTICES.txt:." \
+  --add-data "$WORK/release_tag.txt:." --add-data "$WORK/THIRD_PARTY_NOTICES.txt:." \
   --distpath "$OUT" --workpath "$WORK" --specpath "$WORK" bmx2launcher.py
-echo "built $OUT/Dave Mirra Freestyle BMX 2.exe"
+echo "built $OUT/Dave Mirra Freestyle BMX 2.exe and chdread.exe next to it"

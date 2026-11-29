@@ -1,7 +1,10 @@
 #!/bin/sh
 # Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX 2.exe",
-# recomplauncher.json (RecompLauncher installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code
-# built into the exe) at the top, and DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
+# chdread.exe (reads CHD images; beside the program, not packed inside it), recomplauncher.json (RecompLauncher
+# installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code built into both) at the top, and
+# DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
+# For Windows, build PyInstaller's bootloader from source first (launcher/build_bootloader.sh) and pass
+# PYI_SRC=<its source tree>: virus scanners flag the prebuilt one less often then.
 # Attach both to the GitHub release.
 # usage: sh launcher/release.sh v1.2.3 [out folder]      (out folder: launcher/dist)
 # Needs what build_exe.sh needs.
@@ -38,7 +41,7 @@ with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
     for f in files:
         z.write(f, os.path.basename(f))
 os.replace(out + ".tmp", out)
-' "$ZIP" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt"
+' "$ZIP" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt"
 echo "packed $ZIP"
 # Linux: DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz with the program "Dave Mirra Freestyle BMX 2"
 # (linux_program.sh: runs bmx2launcher.py with the system's Python 3), bmx2launcher.py, release_tag.txt (the pinned

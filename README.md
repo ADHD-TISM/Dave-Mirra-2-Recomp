@@ -162,7 +162,12 @@ The setup step does all of this for you. To work on the code directly:
   (`python launcher/bmx2launcher.py --help`): the setup step (`prepare`) and
   the game starter (`run`) that `recomplauncher.json` names.
   `sh launcher/release.sh v1.2.3` packs a release zip with
-  `recomplauncher.json` beside the exe.
+  `chdread.exe` and `recomplauncher.json` beside the exe. Build
+  PyInstaller's bootloader from source first, so the exe does not carry the
+  prebuilt one that virus scanners flag: `sh launcher/build_bootloader.sh`
+  (downloads the pinned PyInstaller source from PyPI, about 4.4 MB, checks
+  its SHA-256 and builds it with MinGW-w64 gcc), then
+  `PYI_SRC=build/pyinstaller-src/pyinstaller-6.22.3 sh launcher/release.sh v1.2.3`.
 
 Never commit game data: no disc images, extracted files or generated code.
 The `.gitignore` only lets source files in.

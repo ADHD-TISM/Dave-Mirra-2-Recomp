@@ -621,6 +621,31 @@ def test_release_tag_reads_only_a_plain_version(d):
             sys._MEIPASS = old
 
 
+@windows_flow
+def test_packed_program_finds_chdread_beside_it(d):
+    """The release zip ships chdread.exe next to the program, not packed inside it (virus scanners take a program that
+    unpacks and runs another for a dropper); a program packed before that still finds its own copy."""
+    exe_dir, packed = os.path.join(d, "install"), os.path.join(d, "meipass")
+    os.makedirs(exe_dir)
+    os.makedirs(packed)
+    old = (getattr(sys, "_MEIPASS", None), sys.executable, bl.FROZEN)
+    sys._MEIPASS, sys.executable, bl.FROZEN = packed, os.path.join(exe_dir, "Dave Mirra Freestyle BMX 2.exe"), True
+    try:
+        expect_fail(bl.chd_tool, "chdread.exe next to the launcher")
+        inside = os.path.join(packed, "chdread.exe")
+        open(inside, "wb").close()
+        check(bl.chd_tool() == inside, ("packed copy", bl.chd_tool()))
+        beside = os.path.join(exe_dir, "chdread.exe")
+        open(beside, "wb").close()
+        check(bl.chd_tool() == beside, ("beside first", bl.chd_tool()))
+    finally:
+        sys.executable, bl.FROZEN = old[1], old[2]
+        if old[0] is None:
+            del sys._MEIPASS
+        else:
+            sys._MEIPASS = old[0]
+
+
 def test_parse_args_both_disc_forms(d):
     check(bl.parse_args(["--root", "R", "--disc=a b.cue", "run", "--frames", "600"]) ==
           ("R", "a b.cue", False, ["run", "--frames", "600"]), "disc= form")
