@@ -661,23 +661,32 @@ def test_packed_program_closes_the_game_when_its_starter_ends(d):
     old = (os.getppid, bl.FROZEN, bl.CLOSE_WAIT)
     bl.FROZEN, bl.CLOSE_WAIT = True, 3
     try:
-        for code, want_rc, want_lines in ((game, 0, 1), (stuck, None, 2), ("import sys; sys.exit(3)", 3, 0)):
+        cases = (("closes", game, 0, 1, "ends"),
+                 ("does not close", stuck, None, 2, "ends"),
+                 ("ends first", "import sys; sys.exit(3)", 3, 0, "stays"),
+                 ("starter gone before the wait", game, 0, 1, "gone"),
+                 ("no one reads the output", game, 0, 0, "bad log"))
+        for name, code, want_rc, want_lines, how in cases:
             starter = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             proc = subprocess.Popen([sys.executable, "-c", code])
-            os.getppid = lambda: starter.pid
+            os.getppid = (lambda: 0xFFFFFFF0) if how == "gone" else (lambda: starter.pid)   # no such process
             lines = []
-            if want_lines:
+            log = lines.append
+            if how == "bad log":
+                def log(_text):
+                    raise OSError(22, "Invalid argument")
+            if how != "stays":
                 time.sleep(2)                                   # its window is up
+            if how in ("ends", "bad log"):
                 threading.Timer(0.5, starter.kill).start()
             t0 = time.time()
-            rc = bl.wait_for_game(proc, lines.append)
+            rc = bl.wait_for_game(proc, log)
             took = time.time() - t0
-            alive = starter.poll() is None
+            game_gone = proc.poll() is not None
             starter.kill()
             starter.wait()
-            check(len(lines) == want_lines and (want_rc is None or rc == want_rc) and took < 8,
-                  (code[:30], rc, round(took, 1), lines))
-            check(alive == (want_lines == 0), "the starter is only ended by the test")
+            check(len(lines) == want_lines and (want_rc is None or rc == want_rc) and took < 8 and game_gone,
+                  (name, rc, round(took, 1), lines))
     finally:
         os.getppid, bl.FROZEN, bl.CLOSE_WAIT = old
 
