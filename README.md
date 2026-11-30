@@ -68,7 +68,8 @@ your settings and memory card saves.
 
 **Without RecompLauncher:** download `DaveMirraFreestyleBMX2-<version>-Windows-x64.zip`
 from the [Releases](https://github.com/ADHD-TISM/Dave-Mirra-2-Recomp/releases)
-page and unpack it. Then, in that folder, build once and play:
+page and unpack all of it (the exe needs the `_internal` folder next to it).
+Then, in that folder, build once and play:
 
 ```
 "Dave Mirra Freestyle BMX 2.exe" --disc=<your .cue, .iso or .chd> prepare --accept-downloads
@@ -161,8 +162,9 @@ The setup step does all of this for you. To work on the code directly:
 - `launcher/bmx2launcher.py` is the program players get
   (`python launcher/bmx2launcher.py --help`): the setup step (`prepare`) and
   the game starter (`run`) that `recomplauncher.json` names.
-  `sh launcher/release.sh v1.2.3` packs a release zip with
-  `chdread.exe` and `recomplauncher.json` beside the exe. Build
+  `sh launcher/release.sh v1.2.3` packs a release zip with the exe, its
+  `_internal` folder (PyInstaller one-folder mode: the exe needs it),
+  `chdread.exe`, `recomplauncher.json` and `THIRD_PARTY_NOTICES.txt`. Build
   PyInstaller's bootloader from source first, so the exe does not carry the
   prebuilt one that virus scanners flag: `sh launcher/build_bootloader.sh`
   (downloads the pinned PyInstaller source from PyPI, about 4.4 MB, checks

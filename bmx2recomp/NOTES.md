@@ -28,6 +28,23 @@ scrapped (user, 2026-11-25): its tearing is not pursued and it is no longer
 used for tests (see "Two-chip laptops"). Next: playtest (see "Next step").
 The State sections below are older snapshots.
 
+## Virus scanner false positives (2026-11-30)
+VirusTotal (hash lookups; the user uploads): the v0.2.4 zip was 3/67
+(Bkav, DeepInstinct, Elastic: generic or machine-learning verdicts), and
+the flagged file was "Dave Mirra Freestyle BMX 2.exe" itself, 4/68 (those
+three plus Skyhigh "BehavesLike.Win64.Injector"); chdread.exe 0/68. The
+zip was tagged obfuscated, long-sleeps, detect-debug-environment, which
+fits a PyInstaller one-file exe: it unpacks 52 files to a temporary folder
+at every start. The source-built bootloader (v0.2.3) did not change these.
+- One-folder mode (launcher/build_exe.sh --onedir; the exe and _internal,
+  64 files, at the top of the zip): the same v0.2.4 program scanned 2/68
+  for the exe (Bkav, Skyhigh; DeepInstinct and Elastic gone) and 2/47 for
+  the zip (Bkav, Panda "Trj/GdSda.A" on a file in _internal, not found
+  which; 20 engines had not answered). Release builds use one-folder mode
+  from v0.2.5.
+- Left: Bkav flags nearly every build; Skyhigh and Panda could be reported
+  to the vendors as false positives (the user's call).
+
 ## State (2026-11-23): v0.1.8 published, playable
 Every level loads and rides, sound plays, memory card saves work, player 2,
 vibration, widescreen, scale 1-4x, launcher with Download / Update / Build.

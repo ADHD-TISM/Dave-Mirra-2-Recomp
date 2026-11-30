@@ -1,6 +1,9 @@
 #!/bin/sh
-# Build the one-file program: launcher/dist/Dave Mirra Freestyle BMX 2.exe. It has no window: RecompLauncher runs
-# it (recomplauncher.json), and it builds the game from the player's disc and starts it.
+# Build the program: launcher/dist/Dave Mirra Freestyle BMX 2.exe with its _internal folder (Python and the
+# packed files) next to it. It has no window: RecompLauncher runs it (recomplauncher.json), and it builds the game
+# from the player's disc and starts it. One-folder mode, not one-file: a one-file program unpacks itself to a
+# temporary folder at every start, which virus scanners read as a dropper (VirusTotal, v0.2.4: 4/68 one-file,
+# 2/68 one-folder).
 # Needs Python 3 and PyInstaller 6 or later (python -m pip install pyinstaller).
 # DIST=<folder> builds into another folder.
 # RELEASE_TAG=<version> (launcher/release.sh sets it) packs that project version in: the setup step ("prepare")
@@ -65,7 +68,13 @@ with open(out, "w", encoding="utf-8", newline="\r\n") as f:
         f.write("\n" + "=" * 78 + "\n" + name + "\n" + "=" * 78 + "\n\n" + text + "\n")
 EOF
 cp "$WORK/THIRD_PARTY_NOTICES.txt" "$OUT/THIRD_PARTY_NOTICES.txt"
-${PYTHON:-python} -m PyInstaller --onefile --windowed --noconfirm --clean --name "Dave Mirra Freestyle BMX 2" \
+PROG="Dave Mirra Freestyle BMX 2"
+rm -rf "$WORK/onedir"
+${PYTHON:-python} -m PyInstaller --onedir --windowed --noconfirm --clean --name "$PROG" \
   --add-data "$WORK/release_tag.txt:." --add-data "$WORK/THIRD_PARTY_NOTICES.txt:." \
-  --distpath "$OUT" --workpath "$WORK" --specpath "$WORK" bmx2launcher.py
-echo "built $OUT/Dave Mirra Freestyle BMX 2.exe and chdread.exe next to it"
+  --distpath "$WORK/onedir" --workpath "$WORK" --specpath "$WORK" bmx2launcher.py
+# PyInstaller makes <dist>/<name>/<name>.exe + _internal; put both at the top of OUT, replacing an older build
+[ -f "$WORK/onedir/$PROG/$PROG.exe" ] && [ -d "$WORK/onedir/$PROG/_internal" ] || { echo "PyInstaller made no $PROG.exe with _internal" >&2; exit 2; }
+rm -rf "$OUT/_internal" "$OUT/$PROG.exe"
+mv "$WORK/onedir/$PROG/$PROG.exe" "$WORK/onedir/$PROG/_internal" "$OUT/"
+echo "built $OUT/$PROG.exe with _internal, and chdread.exe next to it"

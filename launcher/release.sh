@@ -1,6 +1,6 @@
 #!/bin/sh
-# Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX 2.exe",
-# chdread.exe (reads CHD images; beside the program, not packed inside it), recomplauncher.json (RecompLauncher
+# Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX 2.exe" and its
+# _internal folder (the program needs both), chdread.exe (reads CHD images; beside the program, not packed inside it), recomplauncher.json (RecompLauncher
 # installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code built into both) at the top, and
 # DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
 # For Windows, build PyInstaller's bootloader from source first (launcher/build_bootloader.sh) and pass
@@ -36,12 +36,21 @@ RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"
 ZIP="$OUT/DaveMirraFreestyleBMX2-$V-Windows-x64.zip"
 ${PYTHON:-python} -c '
 import os, sys, zipfile
-out, files = sys.argv[1], sys.argv[2:]
+out, internal, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
     for f in files:
         z.write(f, os.path.basename(f))
+    n = 0
+    for r, ds, fs in os.walk(internal):
+        ds.sort()
+        for f in sorted(fs):
+            p = os.path.join(r, f)
+            z.write(p, "_internal/" + os.path.relpath(p, internal).replace(os.sep, "/"))
+            n += 1
+    if not n:
+        sys.exit("%s is empty" % internal)
 os.replace(out + ".tmp", out)
-' "$ZIP" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt"
+' "$ZIP" "$OUT/_internal" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt"
 echo "packed $ZIP"
 # Linux: DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz with the program "Dave Mirra Freestyle BMX 2"
 # (linux_program.sh: runs bmx2launcher.py with the system's Python 3), bmx2launcher.py, release_tag.txt (the pinned
