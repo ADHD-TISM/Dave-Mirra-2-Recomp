@@ -755,10 +755,17 @@ def test_play_hands_the_watch_to_the_game_in_one_folder_mode(d):
     old = (bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN)
     try:
         bl.subprocess.Popen, bl.end_with_us = popen, job
+        # one-folder with a game that cannot watch (built from older source): the job stays, no BMX2_WATCH_PID
+        seen.clear()
+        bl.ONE_FOLDER, bl.FROZEN = True, True
+        rc = bl.play(P, _FakeConfig(disc=iso), lambda s: None, wait=True)
+        env = seen.get("env") or {}
+        check(rc == 0 and "BMX2_WATCH_PID" not in env and seen.get("job", False) == bl.WIN,
+              ("one-folder, old game", rc, env.get("BMX2_WATCH_PID"), seen.get("job")))
         for one_folder in (True, False):
             seen.clear()
             bl.ONE_FOLDER, bl.FROZEN = one_folder, one_folder
-            rc = bl.play(P, _FakeConfig(disc=iso), lambda s: None, wait=True)
+            rc = bl.play(P, _FakeConfig(disc=iso, build_watch=True), lambda s: None, wait=True)
             env = seen.get("env") or {}
             if one_folder:
                 check(rc == 0 and env.get("BMX2_WATCH_PID") == str(os.getpid()) and "job" not in seen,

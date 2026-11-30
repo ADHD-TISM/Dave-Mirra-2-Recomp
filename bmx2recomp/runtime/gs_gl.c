@@ -169,8 +169,9 @@ int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 static DWORD WINAPI watch_program(LPVOID p) {
     WaitForSingleObject((HANDLE)p, INFINITE);
     LOG("gs: the program that started the game has ended: closing the game\n");
-    if (!wnd) { LOG("gs: no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
-    PostMessageA(wnd, WM_CLOSE, 0, 0);
+    HWND w = *(HWND volatile *)&wnd;   /* one read: wnd is set once on the main thread (gsgl_init), never cleared */
+    if (!w) { LOG("gs: no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
+    PostMessageA(w, WM_CLOSE, 0, 0);
     Sleep(WATCH_WAIT_MS);
     LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
     TerminateProcess(GetCurrentProcess(), 1);

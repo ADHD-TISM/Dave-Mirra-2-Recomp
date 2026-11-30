@@ -1207,6 +1207,7 @@ def compile_game(P, C, log, progress=None):
     shutil.copyfile(os.path.join(P.discfiles, GAME_EXE), elf + ".new")
     os.replace(elf + ".new", elf)
     C.set("build_chd", any(os.path.basename(p) == "libchdr_all.c" for p in src))   # before build_key: built_ok trusts it
+    C.set("build_watch", _source_watches(src))     # the game can close itself when this program ends (play)
     C.set("build_key", bk)
     log("game built: %s" % P.exe)
 
@@ -1311,7 +1312,10 @@ def play(P, C, log, wait=False, extra=()):
     logf = open(os.path.join(P.game, "bmx2.log"), "w")    # what the game prints, for when something goes wrong
     try:
         how = {"creationflags": NO_WINDOW} if WIN else {"preexec_fn": _end_with_parent()} if wait else {}
-        if wait and ONE_FOLDER:   # the game watches this process itself and closes when it ends (gs_gl.c start_watch)
+        # one-folder, with a game that can watch this process (built from v0.2.5 source or newer): it closes itself
+        # when this process ends (gs_gl.c gsgl_watch_program). An older game keeps the job below instead.
+        watched = wait and ONE_FOLDER and bool(C.get("build_watch"))
+        if watched:
             how["env"] = dict(os.environ, BMX2_WATCH_PID=str(os.getpid()))
         proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, **how)
     finally:
@@ -1319,10 +1323,9 @@ def play(P, C, log, wait=False, extra=()):
     if not wait:
         log("started the game (its messages go to %s)" % os.path.join(P.game, "bmx2.log"))
         return 0
-    # one-file: a job kept open while waiting, so when this program is ended, Windows ends the game too. Not in
-    # one-folder mode: Close Game ends this very process, and the job would then end the game before it can close
-    # itself (the game watches this process instead, through BMX2_WATCH_PID).
-    job = end_with_us(proc) if WIN and not ONE_FOLDER else None
+    # a job kept open while waiting, so when this program is ended, Windows ends the game too. Not for a watched
+    # game: Close Game ends this very process, and the job would then end the game before it can close itself.
+    job = end_with_us(proc) if WIN and not watched else None
     try:
         # a failing print (no one reads this program's output any more) must not leave the game running unwatched
         _try_log(log, "started the game (its messages go to %s)" % os.path.join(P.game, "bmx2.log"))
@@ -1398,7 +1401,18 @@ def end_with_us(proc):
         return None
 
 
-CLOSE_WAIT = 10     # seconds the game gets to close by itself when the starter ended, before it is ended
+def _source_watches(src):
+    """True when the game's source (the list compile_game built) watches BMX2_WATCH_PID (gs_gl.c, v0.2.5 on)."""
+    for p in src:
+        if os.path.basename(p) == "gs_gl.c":
+            try:
+                return b"BMX2_WATCH_PID" in file_bytes(p)
+            except OSError:
+                return False
+    return False
+
+
+CLOSE_WAIT = 10    # seconds the game gets to close by itself when the starter ended, before it is ended
 
 
 def wait_for_game(proc, log):
