@@ -729,6 +729,21 @@ def test_one_folder_does_not_watch_its_parent(d):
         os.getppid, bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT = old
 
 
+def test_source_watches_only_with_the_watch_in_gs_gl(d):
+    new, old, other = (os.path.join(d, n) for n in ("new", "old", "other"))
+    for folder, text in ((new, b"getenv(\"BMX2_WATCH_PID\")"), (old, b"no watch here")):
+        os.makedirs(folder)
+        with open(os.path.join(folder, "gs_gl.c"), "wb") as f:
+            f.write(text)
+    os.makedirs(other)
+    with open(os.path.join(other, "main.c"), "wb") as f:
+        f.write(b"BMX2_WATCH_PID")   # only gs_gl.c counts
+    check(bl._source_watches([os.path.join(other, "main.c"), os.path.join(new, "gs_gl.c")]), "the new source")
+    check(not bl._source_watches([os.path.join(old, "gs_gl.c")]), "source from v0.2.4 or older")
+    check(not bl._source_watches([os.path.join(other, "main.c")]), "no gs_gl.c")
+    check(not bl._source_watches([os.path.join(d, "missing", "gs_gl.c")]), "an unreadable gs_gl.c")
+
+
 def test_play_hands_the_watch_to_the_game_in_one_folder_mode(d):
     # one-folder: BMX2_WATCH_PID=<this pid> for the game, and no kill-on-close job (it would end the game before it
     # can close itself); one-file or from source: no BMX2_WATCH_PID, and on Windows the job
