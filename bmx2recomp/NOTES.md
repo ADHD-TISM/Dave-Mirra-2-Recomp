@@ -46,12 +46,16 @@ at every start. The source-built bootloader (v0.2.3) did not change these.
   more, so RecompLauncher's Close Game ends the program itself. The program
   (ONE_FOLDER in bmx2launcher.py) then passes BMX2_WATCH_PID=<its pid> to
   the game, puts the game in no kill-on-close job and does not watch its
-  own parent; the game (gs_gl.c start_watch) waits on that process and,
-  when it ends, closes its window as the close button does ("gs: the
-  program that started the game has ended: closing the game", then "gs:
-  window closed"), ending itself 10 s later if still running. Tested by
-  ending the one-folder program's process during play: the game closed in
-  under 2 s. A one-file build keeps the old starter watch.
+  own parent; the game (gs_gl.c gsgl_watch_program, first thing in main)
+  waits on that process and, when it ends, closes its window as the close
+  button does ("gs: the program that started the game has ended: closing
+  the game", then "gs: window closed"), ending itself 10 s later if still
+  running. Before its window exists it just ends; if the process is gone
+  already, or the id names a process newer than the game (a reused id), it
+  ends at once. Tested by ending the one-folder program's process during
+  play (closed in under 2 s), and the watched process dead before start
+  (ended at once) or killed 50 ms into start-up (closed in 0.3 s). A
+  one-file build keeps the old starter watch.
 - Left: Bkav flags nearly every build; Skyhigh and Panda could be reported
   to the vendors as false positives (the user's call).
 

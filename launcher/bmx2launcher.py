@@ -72,7 +72,8 @@ WIN = os.name == "nt"
 
 def _one_folder():
     """True when packed by PyInstaller in one-folder mode (the files beside the exe in _internal), False for a
-    one-file program (unpacked to a temporary folder at start) or a run from source."""
+    one-file program (unpacked to a temporary folder at start) or a run from source. Assumes PyInstaller's default
+    contents folder (_internal, one level below the exe), which build_exe.sh uses."""
     meipass = getattr(sys, "_MEIPASS", None)
     if not (FROZEN and meipass):
         return False

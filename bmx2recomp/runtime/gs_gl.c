@@ -162,25 +162,38 @@ static void set_fullscreen(HWND h, int on) {
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 
 /* BMX2_WATCH_PID=<pid>: the launcher's program (one-folder build), which RecompLauncher's Close Game ends. When that
- * process ends, close the window as its close button does (menu settings kept); if the game is still running
- * WATCH_WAIT_MS later, end it. Read once at start-up. */
+ * process ends, close the window as its close button does (menu settings kept), and end the game if it is still
+ * running WATCH_WAIT_MS later; before the window exists there is nothing to save, so the game just ends. Set up at
+ * the very start of main (gsgl_watch_program), read once. */
 #define WATCH_WAIT_MS 10000
-static DWORD WINAPI watch_starter(LPVOID p) {
+static DWORD WINAPI watch_program(LPVOID p) {
     WaitForSingleObject((HANDLE)p, INFINITE);
     LOG("gs: the program that started the game has ended: closing the game\n");
+    if (!wnd) { LOG("gs: no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
     PostMessageA(wnd, WM_CLOSE, 0, 0);
     Sleep(WATCH_WAIT_MS);
     LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
     TerminateProcess(GetCurrentProcess(), 1);
     return 0;
 }
-static void start_watch(void) {
+static ULONGLONG created(HANDLE h) {
+    FILETIME c, x, k, u;
+    return GetProcessTimes(h, &c, &x, &k, &u) ? ((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime : 0;
+}
+void gsgl_watch_program(void) {
     const char *e = getenv("BMX2_WATCH_PID");
     DWORD pid = e ? (DWORD)strtoul(e, NULL, 10) : 0;
     if (!pid) return;
-    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    if (!h) { LOG("gs: BMX2_WATCH_PID %lu: no such process, not watched\n", (unsigned long)pid); return; }
-    HANDLE t = CreateThread(NULL, 0, watch_starter, h, 0, NULL);
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    DWORD err = h ? 0 : GetLastError();
+    /* gone already (error 87), or the id now names a newer process: the program ended before the game started */
+    ULONGLONG them = h ? created(h) : 0, us = created(GetCurrentProcess());
+    if (err == ERROR_INVALID_PARAMETER || (them && us && them > us)) {
+        LOG("gs: the program that started the game has already ended: the game ends\n");
+        exit(1);
+    }
+    if (!h) { LOG("gs: cannot open process %lu (error %lu): not watched\n", (unsigned long)pid, (unsigned long)err); return; }
+    HANDLE t = CreateThread(NULL, 0, watch_program, h, 0, NULL);
     if (t) CloseHandle(t); else CloseHandle(h);
 }
 
@@ -1687,7 +1700,6 @@ int gsgl_init(int show_window, int scale) {
     wnd = CreateWindowA("bmx2recomp", "Dave Mirra Freestyle BMX 2", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
-    start_watch();   /* after the window exists: the watcher closes it */
     if (shown && g_cfg.fullscreen) set_fullscreen(wnd, 1);
     PIXELFORMATDESCRIPTOR pfd = { sizeof pfd, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 32 };
     dc = GetDC(wnd);

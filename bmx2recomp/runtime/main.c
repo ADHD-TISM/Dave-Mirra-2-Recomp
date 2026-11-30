@@ -290,6 +290,9 @@ int main(int argc, char **argv) {
         else disc = argv[i];
     }
     setvbuf(stderr, NULL, _IONBF, 0);
+#ifdef _WIN32
+    { void gsgl_watch_program(void); gsgl_watch_program(); }   /* BMX2_WATCH_PID: close when the launcher's program ends */
+#endif
     atexit(on_exit_report);
     { void prof_init(void); prof_init(); }
     watch_setup();

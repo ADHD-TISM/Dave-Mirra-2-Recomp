@@ -84,7 +84,8 @@ the game. It has no window of its own. Without `--disc=`, it uses the first
 image of the game in a `Dave Mirra 2` folder next to it.
 
 To update, delete the `_internal` folder, unpack the new release zip into the
-folder and run the `prepare` line again. For another disc image, run `prepare` with the new `--disc=`.
+folder and run the `prepare` line again. For another disc image, run
+`prepare` with the new `--disc=`.
 
 ## Controls
 

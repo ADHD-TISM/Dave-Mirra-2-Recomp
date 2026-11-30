@@ -716,7 +716,7 @@ def test_one_folder_does_not_watch_its_parent(d):
     # its end (here: already gone) must neither close nor end the game
     import subprocess
     import time
-    old =(os.getppid, bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT)
+    old = (os.getppid, bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT)
     bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT = True, True, 1
     os.getppid = lambda: 0xFFFFFFF0   # no such process
     try:
@@ -727,6 +727,47 @@ def test_one_folder_does_not_watch_its_parent(d):
         check(rc == 5 and not lines and time.time() - t0 >= 2, (rc, lines, round(time.time() - t0, 1)))
     finally:
         os.getppid, bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT = old
+
+
+def test_play_hands_the_watch_to_the_game_in_one_folder_mode(d):
+    # one-folder: BMX2_WATCH_PID=<this pid> for the game, and no kill-on-close job (it would end the game before it
+    # can close itself); one-file or from source: no BMX2_WATCH_PID, and on Windows the job
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    open(P.exe, "w").close()
+    iso = os.path.join(d, "game.iso")
+    _make_iso(iso)
+
+    class Proc:
+        pid = 4242
+
+        def wait(self, *a):
+            return 0
+    seen = {}
+
+    def popen(args, **kw):
+        seen["env"] = kw.get("env")
+        return Proc()
+
+    def job(proc):
+        seen["job"] = True
+        return None
+    old = (bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN)
+    try:
+        bl.subprocess.Popen, bl.end_with_us = popen, job
+        for one_folder in (True, False):
+            seen.clear()
+            bl.ONE_FOLDER, bl.FROZEN = one_folder, one_folder
+            rc = bl.play(P, _FakeConfig(disc=iso), lambda s: None, wait=True)
+            env = seen.get("env") or {}
+            if one_folder:
+                check(rc == 0 and env.get("BMX2_WATCH_PID") == str(os.getpid()) and "job" not in seen,
+                      ("one-folder", rc, env.get("BMX2_WATCH_PID"), seen.get("job")))
+            else:
+                check(rc == 0 and "BMX2_WATCH_PID" not in env and seen.get("job", False) == bl.WIN,
+                      ("one-file", rc, env.get("BMX2_WATCH_PID"), seen.get("job")))
+    finally:
+        bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN = old
 
 
 def test_parse_args_both_disc_forms(d):
