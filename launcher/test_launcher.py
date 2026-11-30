@@ -692,6 +692,43 @@ def test_packed_program_closes_the_game_when_its_starter_ends(d):
         os.getppid, bl.FROZEN, bl.CLOSE_WAIT = old
 
 
+def test_one_folder_detection(d):
+    old = (getattr(sys, "_MEIPASS", None), sys.executable, bl.FROZEN)
+    exe = os.path.join(d, "Dave Mirra Freestyle BMX 2.exe")
+    try:
+        bl.FROZEN, sys.executable = True, exe
+        sys._MEIPASS = os.path.join(d, "_internal")
+        check(bl._one_folder(), "one-folder: _MEIPASS is _internal beside the exe")
+        sys._MEIPASS = os.path.join(tempfile.gettempdir(), "_MEI12345")
+        check(not bl._one_folder(), "one-file: _MEIPASS is a temporary folder")
+        bl.FROZEN = False
+        check(not bl._one_folder(), "a run from source")
+    finally:
+        if old[0] is None:
+            del sys._MEIPASS
+        else:
+            sys._MEIPASS = old[0]
+        sys.executable, bl.FROZEN = old[1], old[2]
+
+
+def test_one_folder_does_not_watch_its_parent(d):
+    # one-folder: the parent is whatever started the program (a shell, Explorer, RecompLauncher), not a starter;
+    # its end (here: already gone) must neither close nor end the game
+    import subprocess
+    import time
+    old =(os.getppid, bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT)
+    bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT = True, True, 1
+    os.getppid = lambda: 0xFFFFFFF0   # no such process
+    try:
+        proc = subprocess.Popen([sys.executable, "-c", "import time, sys; time.sleep(2.5); sys.exit(5)"])
+        lines = []
+        t0 = time.time()
+        rc = bl.wait_for_game(proc, lines.append)
+        check(rc == 5 and not lines and time.time() - t0 >= 2, (rc, lines, round(time.time() - t0, 1)))
+    finally:
+        os.getppid, bl.FROZEN, bl.ONE_FOLDER, bl.CLOSE_WAIT = old
+
+
 def test_parse_args_both_disc_forms(d):
     check(bl.parse_args(["--root", "R", "--disc=a b.cue", "run", "--frames", "600"]) ==
           ("R", "a b.cue", False, ["run", "--frames", "600"]), "disc= form")

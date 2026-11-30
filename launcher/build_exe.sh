@@ -40,7 +40,7 @@ ${CC:-clang} -O2 -w -municode -static "$R/tools/chdread.c" "$R/runtime/chd_disc.
 cp "$WORK/chdread.exe" chdread.exe
 cp "$WORK/chdread.exe" "$OUT/chdread.exe"
 # the licences of the code built into the program and chdread.exe (libchdr and its codecs, and Python), for
-# THIRD_PARTY_NOTICES.txt: packed into the program and put next to it (release.sh adds it to the zip)
+# THIRD_PARTY_NOTICES.txt: packed into the program's _internal folder and put next to it (release.sh adds it to the zip)
 ${PYTHON:-python} -I - "$R/third_party/libchdr" "$WORK/THIRD_PARTY_NOTICES.txt" <<'EOF'
 import os, re, sys
 top, out = sys.argv[1], sys.argv[2]
@@ -63,7 +63,7 @@ if not os.path.isfile(py):
 with open(py, encoding="utf-8", errors="replace") as f:
     parts.append(("Python %d.%d (the program runs on it)" % sys.version_info[:2], f.read().strip()))
 with open(out, "w", encoding="utf-8", newline="\r\n") as f:
-    f.write("Dave Mirra Freestyle BMX 2.exe and chdread.exe contain the following third-party code.\n")
+    f.write("Dave Mirra Freestyle BMX 2.exe, its _internal folder and chdread.exe contain the following third-party code.\n")
     for name, text in parts:
         f.write("\n" + "=" * 78 + "\n" + name + "\n" + "=" * 78 + "\n\n" + text + "\n")
 EOF

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX 2.exe" and its
-# _internal folder (the program needs both), chdread.exe (reads CHD images; beside the program, not packed inside it), recomplauncher.json (RecompLauncher
-# installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code built into both) at the top, and
-# DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
+# _internal folder (the program needs both), chdread.exe (reads CHD images; beside the program, not packed inside
+# it), recomplauncher.json (RecompLauncher installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code
+# in them) at the top, and DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
 # For Windows, build PyInstaller's bootloader from source first (launcher/build_bootloader.sh) and pass
 # PYI_SRC=<its source tree>: virus scanners flag the prebuilt one less often then.
 # Attach both to the GitHub release.
@@ -47,8 +47,9 @@ with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
             p = os.path.join(r, f)
             z.write(p, "_internal/" + os.path.relpath(p, internal).replace(os.sep, "/"))
             n += 1
-    if not n:
-        sys.exit("%s is empty" % internal)
+if not n:
+    os.remove(out + ".tmp")
+    sys.exit("%s is empty" % internal)
 os.replace(out + ".tmp", out)
 ' "$ZIP" "$OUT/_internal" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt"
 echo "packed $ZIP"

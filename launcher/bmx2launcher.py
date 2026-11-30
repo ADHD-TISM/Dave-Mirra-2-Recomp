@@ -68,6 +68,19 @@ PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
 
 FROZEN = bool(getattr(sys, "frozen", False))
 WIN = os.name == "nt"
+
+
+def _one_folder():
+    """True when packed by PyInstaller in one-folder mode (the files beside the exe in _internal), False for a
+    one-file program (unpacked to a temporary folder at start) or a run from source."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not (FROZEN and meipass):
+        return False
+    norm = lambda p: os.path.normcase(os.path.abspath(p))
+    return norm(os.path.dirname(meipass)) == norm(os.path.dirname(sys.executable))
+
+
+ONE_FOLDER = _one_folder()
 NO_WINDOW = 0x08000000 if WIN else 0        # Popen creationflags (Windows only)
 EXE_FILE = "bmx2.exe" if WIN else "bmx2"
 # Linux builds with the system's compiler, Python 3, SDL2 and OpenGL/EGL headers: nothing is downloaded but the
@@ -1297,13 +1310,18 @@ def play(P, C, log, wait=False, extra=()):
     logf = open(os.path.join(P.game, "bmx2.log"), "w")    # what the game prints, for when something goes wrong
     try:
         how = {"creationflags": NO_WINDOW} if WIN else {"preexec_fn": _end_with_parent()} if wait else {}
+        if wait and ONE_FOLDER:   # the game watches this process itself and closes when it ends (gs_gl.c start_watch)
+            how["env"] = dict(os.environ, BMX2_WATCH_PID=str(os.getpid()))
         proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, **how)
     finally:
         logf.close()
     if not wait:
         log("started the game (its messages go to %s)" % os.path.join(P.game, "bmx2.log"))
         return 0
-    job = end_with_us(proc) if WIN else None   # kept open while waiting: when this program is ended, Windows ends the game too
+    # one-file: a job kept open while waiting, so when this program is ended, Windows ends the game too. Not in
+    # one-folder mode: Close Game ends this very process, and the job would then end the game before it can close
+    # itself (the game watches this process instead, through BMX2_WATCH_PID).
+    job = end_with_us(proc) if WIN and not ONE_FOLDER else None
     try:
         # a failing print (no one reads this program's output any more) must not leave the game running unwatched
         _try_log(log, "started the game (its messages go to %s)" % os.path.join(P.game, "bmx2.log"))
@@ -1383,11 +1401,13 @@ CLOSE_WAIT = 10     # seconds the game gets to close by itself when the starter 
 
 
 def wait_for_game(proc, log):
-    """Wait until the game ends; return its exit code. The packed Windows program runs as two processes: a small
-    starter (PyInstaller's bootloader), which RecompLauncher starts, and this one under it. RecompLauncher's Close Game
-    ends only the starter, so this one watches it too: when the starter ends, the game is asked to close (as by its
-    window's close button), and ended if it is still running CLOSE_WAIT seconds later."""
-    if not (WIN and FROZEN):
+    """Wait until the game ends; return its exit code. A one-file packed Windows program runs as two processes: a
+    small starter (PyInstaller's bootloader), which RecompLauncher starts, and this one under it. RecompLauncher's
+    Close Game ends only the starter, so this one watches it too: when the starter ends, the game is asked to close
+    (as by its window's close button), and ended if it is still running CLOSE_WAIT seconds later. A one-folder
+    program (the releases from v0.2.5) is one process with no starter: its parent is whatever started it, so it is
+    not watched here; the game watches this process instead (BMX2_WATCH_PID)."""
+    if not (WIN and FROZEN) or ONE_FOLDER:
         return proc.wait()
     try:
         import ctypes

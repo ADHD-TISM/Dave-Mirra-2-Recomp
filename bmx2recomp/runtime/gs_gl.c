@@ -160,6 +160,30 @@ static void set_fullscreen(HWND h, int on) {
 }
 
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
+
+/* BMX2_WATCH_PID=<pid>: the launcher's program (one-folder build), which RecompLauncher's Close Game ends. When that
+ * process ends, close the window as its close button does (menu settings kept); if the game is still running
+ * WATCH_WAIT_MS later, end it. Read once at start-up. */
+#define WATCH_WAIT_MS 10000
+static DWORD WINAPI watch_starter(LPVOID p) {
+    WaitForSingleObject((HANDLE)p, INFINITE);
+    LOG("gs: the program that started the game has ended: closing the game\n");
+    PostMessageA(wnd, WM_CLOSE, 0, 0);
+    Sleep(WATCH_WAIT_MS);
+    LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+static void start_watch(void) {
+    const char *e = getenv("BMX2_WATCH_PID");
+    DWORD pid = e ? (DWORD)strtoul(e, NULL, 10) : 0;
+    if (!pid) return;
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) { LOG("gs: BMX2_WATCH_PID %lu: no such process, not watched\n", (unsigned long)pid); return; }
+    HANDLE t = CreateThread(NULL, 0, watch_starter, h, 0, NULL);
+    if (t) CloseHandle(t); else CloseHandle(h);
+}
+
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_KEYDOWN:
@@ -1663,6 +1687,7 @@ int gsgl_init(int show_window, int scale) {
     wnd = CreateWindowA("bmx2recomp", "Dave Mirra Freestyle BMX 2", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
+    start_watch();   /* after the window exists: the watcher closes it */
     if (shown && g_cfg.fullscreen) set_fullscreen(wnd, 1);
     PIXELFORMATDESCRIPTOR pfd = { sizeof pfd, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 32 };
     dc = GetDC(wnd);

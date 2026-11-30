@@ -42,6 +42,16 @@ at every start. The source-built bootloader (v0.2.3) did not change these.
   the zip (Bkav, Panda "Trj/GdSda.A" on a file in _internal, not found
   which; 20 engines had not answered). Release builds use one-folder mode
   from v0.2.5.
+- One-folder changes Close Game: there is no bootloader starter process any
+  more, so RecompLauncher's Close Game ends the program itself. The program
+  (ONE_FOLDER in bmx2launcher.py) then passes BMX2_WATCH_PID=<its pid> to
+  the game, puts the game in no kill-on-close job and does not watch its
+  own parent; the game (gs_gl.c start_watch) waits on that process and,
+  when it ends, closes its window as the close button does ("gs: the
+  program that started the game has ended: closing the game", then "gs:
+  window closed"), ending itself 10 s later if still running. Tested by
+  ending the one-folder program's process during play: the game closed in
+  under 2 s. A one-file build keeps the old starter watch.
 - Left: Bkav flags nearly every build; Skyhigh and Panda could be reported
   to the vendors as false positives (the user's call).
 
