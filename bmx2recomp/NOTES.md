@@ -16,6 +16,17 @@ xref search). Names come from `tools/names.txt`; add confirmed ones there.
 `tools/dis.py` needs capstone (not installed) and REA cannot analyse MIPS ELFs
 on Windows, so use eedis.py. Workflow summary: skill `ps2-static-recomp`.
 
+## State (2026-11-30): v1.0.0, complete
+The user played by hand (about 26 minutes, what was played not recorded)
+and found everything working; the log had no warning lines. v0.2.5 moved
+the release program to one-folder mode (see "Virus scanner false
+positives"). The game sets no reverb (see "Not written yet"). DATE, dither,
+the Ad factor, FIX>0x80, local->host and Z texture were counted over all 8
+levels and are not used; some blend-factor cases are inferred or not
+checked (see the GS "Not done" bullet).
+v1.0.0 is the same game and launcher (12) as v0.2.5 plus those checks.
+Open: the RecompLauncher catalog listing (submitted, waiting for approval).
+
 ## State (2026-11-24): v0.2.0 published, installs through RecompLauncher
 v0.2.0 (full release, Latest, tag at 2a0c8ad) replaces the launcher window
 with RecompLauncher support: the release zip holds "Dave Mirra Freestyle
