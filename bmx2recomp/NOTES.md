@@ -1111,11 +1111,13 @@ slots once per vblank (scan_pads). A player keeps its slot while that slot
 has a pad; a player without one takes the first slot with a pad that the
 other player does not use (player 1 first; pad2 = gamepad1: player 2
 alone). So in a 2-player game a dropped pad never hands the other player's
-pad over. A device in slot 0 (an idle wheel, a virtual copy of a pad) is
-still player 1's. Vibration goes to each player's slot, slots 2-3
+pad over. Changing Gamepad or Player 2 (in-game menu) picks both again, so
+First gamepad -> Second gamepad gives a single pad back to player 1. A
+device present in slot 0 at the pick (an idle wheel, a virtual copy of a
+pad) is still taken first. Vibration goes to each player's slot, slots 2-3
 included. Paused with no pad for player 1 (pad_vsync does not run in the
-menu), pad_menu_buttons probes the first slot player 2 does not use once a
-second, as v1.0.0 did with slot 0. Empty slots are retried every 45 + 15 *
+menu), pad_menu_buttons probes player 1's last slot (else the first slot
+player 2 does not use) once a second, as v1.0.0 did with slot 0. Empty slots are retried every 45 + 15 *
 slot frames. The log now always has: the XInput DLL loaded and the gamepad
 and pad2 settings, each slot's pad connecting or going, and which slot each
 player uses or "has no gamepad". Still XInput only on Windows: PlayStation,

@@ -15,10 +15,12 @@
  *   +0x72 currentTask (1 = info ready)
  *
  * Port 0 slot 0 (player 1) is a DualShock 2 fed from the keyboard (window
- * focused) and the first XInput controller found (the lowest XInput slot with
- * a pad, not always slot 0). Port 1 slot 0 (player 2) is the second one found
- * (bmx2.ini pad2 = gamepad2, the default), or the first one (pad2 = gamepad1:
- * then player 1 is the keyboard alone), or off (pad2 = off). Player 2 reads as
+ * focused) and an XInput controller; port 1 slot 0 (player 2) another one
+ * (bmx2.ini pad2 = gamepad2, the default), or the only one (pad2 = gamepad1:
+ * then player 1 is the keyboard alone), or none (pad2 = off). Each player keeps
+ * its pad while it is connected; a player without one takes the lowest free
+ * XInput slot with a pad (not always slot 0), player 1 first, and both are
+ * picked again when those settings change (scan_pads). Player 2 reads as
  * plugged in only while that controller is connected. Multitap slots 1-3 read
  * as disconnected. The log always says which XInput DLL was loaded, each slot
  * a pad appears in or leaves, and which slot each player uses.
@@ -82,8 +84,7 @@ static int xi_read(DWORD idx, xi_state *x) {
     static u64 retry_at[4]; static int misses[4];
     if (!xi_tried) xi_load();
     if (!xi_get || idx > 3 || g_frame < retry_at[idx]) return 0;
-    if (xi_get(idx, x) == 0) { misses[idx] = 0; slot_seen(idx, 1); return 1; }
-    /* a connected pad that misses one read (a wireless blip) is retried next frame;
+    if (xi_get(idx, x) == 0) { misses[idx] = 0; slot_seen(idx, 1); return 1; }    /* a connected pad that misses one read (a wireless blip) is retried next frame;
        only after 3 misses in a row is the slot treated as empty. Empty slots are
        tried again every 0.75-1.5 s (45 + 15 * slot frames), so the slow empty-slot
        reads seldom fall on one frame. */
@@ -127,6 +128,7 @@ static void xi_load(void) {
 
 /* the XInput slot that is this player's pad, or -1 (set by scan_pads) */
 static int cur_slot[2] = { -1, -1 };
+static int last_slot0;                   /* player 1's last pad slot: the pause menu probes it */
 static int player_slot(int port) { return g_cfg.gamepad ? cur_slot[port] : -1; }
 
 /* once per vblank: read every slot, then give each player a pad. A player keeps its
@@ -137,12 +139,18 @@ static xi_state xs[4]; static int xs_ok[4];
 static void scan_pads(void) {
     for (DWORD s = 0; s < 4; s++) xs_ok[s] = g_cfg.gamepad && xi_read(s, &xs[s]);
     int want[2] = { g_cfg.gamepad && g_cfg.pad2 != 2, g_cfg.gamepad && g_cfg.pad2 != 0 };
+    {   /* the gamepad or player 2 setting changed (in-game menu): pick both pads again,
+           so e.g. First gamepad -> Second gamepad gives the only pad back to player 1 */
+        static int cfg_was = -1; int cfg = g_cfg.gamepad * 3 + g_cfg.pad2;
+        if (cfg != cfg_was) { cfg_was = cfg; cur_slot[0] = cur_slot[1] = -1; }
+    }
     for (int p = 0; p < 2; p++) {
         if (!want[p]) cur_slot[p] = -1;
         else if (cur_slot[p] < 0 || !xi_present[cur_slot[p]]) cur_slot[p] = -1;
     }
     for (int p = 0; p < 2; p++)
         if (want[p] && cur_slot[p] < 0) cur_slot[p] = first_pad(cur_slot[!p]);
+    if (cur_slot[0] >= 0) last_slot0 = cur_slot[0];
     static int was[2] = { -2, -2 };
     for (int p = 0; p < 2; p++) {
         int s = cur_slot[p];
@@ -182,9 +190,11 @@ int pad_menu_buttons(void) {
     if (g_cfg.gamepad) {
         slot[0] = player_slot(0); slot[1] = player_slot(1);
         /* paused with no pad for player 1 (it dropped out before the pause; pad_vsync
-           does not run while paused): probe the first slot player 2 does not use,
-           once a second, so a pad turned back on can still work the menu */
-        if (g_menu_open && slot[0] < 0 && g_cfg.pad2 != 2) slot[0] = slot[1] == 0 ? 1 : 0;
+           does not run while paused): probe player 1's last slot (0 if it never had
+           one), or the first slot player 2 does not use, once a second, so a pad
+           turned back on can still work the menu */
+        if (g_menu_open && slot[0] < 0 && g_cfg.pad2 != 2)
+            slot[0] = last_slot0 != slot[1] ? last_slot0 : slot[1] == 0 ? 1 : 0;
     }
     else if (g_menu_open) slot[0] = 0;
     /* only slots pad_vsync found a pad in (it keeps the miss count); while the
