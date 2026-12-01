@@ -253,10 +253,13 @@ static u32 attrs(void) { return (R[PRMODECONT] & 1) ? (u32)R[PRIM] : (u32)R[PRMO
 /* GS feature use, logged at exit with --log-gs or GS_FEATURES=1 (which "not done" parts matter) */
 static int fu_on;   /* GS_FEATURES or GS logging: count features per primitive */
 static u64 fu_n, fu_date, fu_dthe, fu_noclamp, fu_ad, fu_fixhi, fu_pabe, fu_fba, fu_abe, fu_ad_d, fu_zread;
+static u64 fu_kd_hi, fu_kd_as, fu_ks_hi;   /* clamped blends whose factor can pass 1.0 (GL clamps it) */
 static void fu_report(void) {
-    LOG("gs: features in %llu prims: blend %llu, Ad factor %llu, FIX>0x80 %llu, Ad as A/B/D %llu, DATE %llu, dither %llu, "
-        "COLCLAMP off %llu, PABE %llu, FBA %llu, local->host %llu, Z texture %llu\n",
-        fu_n, fu_abe, fu_ad, fu_fixhi, fu_ad_d, fu_date, fu_dthe, fu_noclamp, fu_pabe, fu_fba, fu_l2h_count, fu_zread);
+    LOG("gs: features in %llu prims: blend %llu, Ad factor %llu, FIX>0x80 %llu, Cd as A/B/D %llu, DATE %llu, dither %llu, "
+        "COLCLAMP off %llu, PABE %llu, FBA %llu, local->host %llu, Z texture %llu, "
+        "dest factor >1 %llu (if As>0x80 %llu), source factor >1 %llu\n",
+        fu_n, fu_abe, fu_ad, fu_fixhi, fu_ad_d, fu_date, fu_dthe, fu_noclamp, fu_pabe, fu_fba, fu_l2h_count, fu_zread,
+        fu_kd_hi, fu_kd_as, fu_ks_hi);
 }
 static void fu_count(const gs_draw_state *st) {
     fu_n++;
@@ -275,6 +278,19 @@ static void fu_count(const gs_draw_state *st) {
         fu_ad += st->alpha_c == 1; fu_fixhi += st->alpha_c == 2 && st->alpha_fix > 0x80;
         fu_ad_d += st->alpha_a == 1 || st->alpha_b == 1 || st->alpha_d == 1;
         fu_pabe += st->pabe;
+        if (st->colclamp) {   /* factor = (sel(A) - sel(B)) * C + sel(D) per side; A/B/D 0 Cs 1 Cd 2 zero, C 0 As 1 Ad 2 FIX */
+            u32 A = st->alpha_a, B = st->alpha_b, C = st->alpha_c, D = st->alpha_d;
+            int fhi = C == 2 && st->alpha_fix > 0x80, fnz = !(C == 2 && st->alpha_fix == 0);
+            int zd = (A == 1) - (B == 1), wd = D == 1, zs = (A == 0) - (B == 0), ws = D == 0;
+            int kd = zd == 1 && ((wd && fnz) || fhi), kda = !kd && zd == 1 && !wd && C == 0;
+            int ks = zs == 1 && ((ws && fnz) || fhi);
+            fu_kd_hi += kd; fu_kd_as += kda; fu_ks_hi += ks;
+            if ((kd || kda || ks) && want) {
+                static u8 seen2[256]; u32 k2 = A | B << 2 | C << 4 | D << 6;
+                if (!seen2[k2]++) LOG("gs: blend factor can pass 1.0: A%u B%u C%u D%u fix %02x (%s) tme %u prim %u at frame %llu\n",
+                    A, B, C, D, st->alpha_fix, kd ? "dest" : kda ? "dest if As>0x80" : "source", st->tme, st->prim, (unsigned long long)g_frame);
+            }
+        }
     }
     fu_fba += st->fba;
     fu_zread += st->tme && (st->tpsm & 0x30) == 0x30;

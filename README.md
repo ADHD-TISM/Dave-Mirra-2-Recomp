@@ -22,7 +22,7 @@ built on your PC from your own disc image, in
 - Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
 
 Known gaps: none found. The few PS2 graphics features the renderer leaves out
-are not used anywhere in the game (checked in all 8 levels).
+are not used in the menus or in any of the 8 levels.
 
 ## Requirements
 
