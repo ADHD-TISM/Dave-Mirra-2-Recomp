@@ -561,7 +561,13 @@ Files: `gs_mem.c` (swizzle), `gs.c` (front end), `gs_gl.c` (GPU back end),
   Not done: DATE, dithering, Ad as blend factor (taken as 1.0), blend factors
   above 1.0 on the destination side, local->host transfers, Z buffer
   readback. GS_FEATURES=1 counts their use at exit: over the whole test route
-  the game uses none of them (2026-11-21). COLCLAMP wrap and FBMSK bits inside
+  the game uses none of them (2026-11-21). Rechecked 2026-11-30 with a
+  Freeride crawl of all 8 levels (code 7, ~5000 frames of riding each, 88-129M
+  prims per level): DATE, dither, Ad factor, FIX>0x80, PABE, FBA,
+  local->host and Z texture all 0; no "not supported" line. (The "Ad as
+  A/B/D" count is really Cd in A/B/D, which is done.) Route: start at 1000
+  and 1800, main menu by ~2200, code 7 from 2400, Up x3, X x4 (Freeride,
+  rider, bike, modifiers), Right x level, X. COLCLAMP wrap and FBMSK bits inside
   a channel are done (see "Shadows").
 - `vif.c`: every VIF command; UNPACK with cycle (skip and fill), mask,
   row/col, add modes, FLG/TOPS; BASE/OFFSET double buffering; MPG; DIRECT.

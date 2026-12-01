@@ -21,7 +21,8 @@ built on your PC from your own disc image, in
 - Keyboard and Xbox-style gamepads.
 - Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
 
-Known gaps: some rarely used graphics features are missing.
+Known gaps: none found. The few PS2 graphics features the renderer leaves out
+are not used anywhere in the game (checked in all 8 levels).
 
 ## Requirements
 
