@@ -880,6 +880,11 @@ Audio tab) sets it. Real-time test runs use SPU_VOLUME=50 (user request).
 ## Not written yet
 In the GS: see "Not done" above (unused by the game). In audio: reverb,
 volume sweeps, noise, pitch modulation: never set by the game (ZAUDIO or EE).
+Rechecked 2026-11-30: ZAUDIO imports only libsd 4-11, 17, 19 (no
+SetEffectAttr), its one SetCoreAttr is (0x0a = SPDIF mode, 0), and a
+6000-frame --log-spu 2 run (intros, menus) wrote no effect register, ESA/EEA,
+VMIXEL/R or EVOL, and no unhandled sdrdrv call. The PS2 plays it dry too, so
+the README no longer lists reverb as a gap.
 
 ## Renderer requirement (user, 2026-11-16): use the GPU
 The GS renderer is to be hardware-accelerated, not a software rasteriser:

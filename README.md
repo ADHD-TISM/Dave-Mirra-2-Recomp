@@ -21,8 +21,7 @@ built on your PC from your own disc image, in
 - Keyboard and Xbox-style gamepads.
 - Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
 
-Known gaps: some rarely used graphics features are missing, and some sound
-effects (reverb) may sound drier than on a PS2.
+Known gaps: some rarely used graphics features are missing.
 
 ## Requirements
 
