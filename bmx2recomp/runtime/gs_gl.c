@@ -341,7 +341,7 @@ static GLuint prog, cprog, vao, vbo;
 static struct {
     GLint rtsize, half, yoff, tex, tme, fst, tfx, tcc, linear, rt24, aem, tsize, tmap, wrap, region, ta0;
     GLint atst, aref, afail_pass, fge, fogcol, abe, csel, pabe, fba, abd, sgn, fix;
-    GLint mip[7], mxl, mmin, lcm, mipl, mipk;
+    GLint mip[7], mxl, mmin, lcm, mipl, mipk, mipmin;
 } U;
 static GLint cu_dst, cu_src, cu_tex, cu_alpha1;
 
@@ -365,7 +365,7 @@ static const char *fs_src =
     "layout(location=0, index=0) out vec4 o_col;\n"
     "layout(location=0, index=1) out vec4 o_fac;\n"
     "uniform sampler2D u_tex, u_mip1, u_mip2, u_mip3, u_mip4, u_mip5, u_mip6;\n"
-    "uniform int u_mxl, u_mmin, u_lcm, u_mipl; uniform float u_mipk;\n"
+    "uniform int u_mxl, u_mmin, u_lcm, u_mipl; uniform float u_mipk, u_mipmin;\n"
     "uniform int u_tme, u_fst, u_tfx, u_tcc, u_linear, u_rt24, u_aem;\n"
     "uniform vec2 u_tsize; uniform vec4 u_tmap; uniform ivec2 u_wrap; uniform ivec4 u_region; uniform float u_ta0;\n"
     "uniform int u_atst, u_aref, u_afail_pass, u_fge; uniform vec3 u_fogcol;\n"
@@ -410,6 +410,7 @@ static const char *fs_src =
     "    vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;\n"
     "    vec4 t;\n"
     "    float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;\n"
+    "    if (u_mxl > 0) lod = max(lod, u_mipmin);\n"
     "    if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);\n"
     "    else {\n"
     "      bool inlin = u_mmin == 4 || u_mmin == 5, between = u_mmin == 3 || u_mmin == 5;\n"
@@ -823,7 +824,7 @@ static u32 nv;
 static gs_draw_state cur;
 static int have;
 static GLuint fb_tex; static int fb_w, fb_h;   /* copy of a target that is drawn and sampled at once */
-static u64 n_batches, n_draw_verts, n_culled, n_mip_batches, n_mip_skip0;
+static u64 n_batches, n_draw_verts, n_culled, n_mip_batches, n_mip_skip0, n_mip_no0;
 /* 1x1 black: level 0 of a mipmapped batch that never samples it */
 static GLuint dummy_tex(void) {
     static GLuint t;
@@ -1017,7 +1018,7 @@ void gsgl_flush(void) {
     GLuint miptex[7] = { 0 };
     u32 mxl_use = st.tme && st.mxl && st.mmin >= 2 ? st.mxl : 0;
     float mipk = (float)((st.mipk & 0x800) ? (int)st.mipk - 0x1000 : (int)st.mipk) / 16.0f;
-    int skip0 = 0;
+    int skip0 = 0, no0 = 0;
     if (mxl_use) {
         float lodmin;
         if (st.lcm || st.fst) lodmin = mipk;
@@ -1027,7 +1028,13 @@ void gsgl_flush(void) {
             lodmin = qmax > 0 ? log2f(1.0f / qmax) * (float)(1u << st.mipl) + mipk : 1e9f;
         }
         skip0 = lodmin >= 1.0f;
+        /* level 0 not uploaded (TEX0 TBP 0, the frame buffer): the game picked the level of
+           detail per object, so a corner of a far road piece can still compute LOD < 1. Those
+           pixels read the frame buffer as texture (dark patches on Woodward's road): they take
+           level 1 instead (the shader's u_mipmin), the finest level the game uploaded. */
+        no0 = st.tbp == 0 && !skip0;
         if (skip0) n_mip_skip0++;
+        else if (no0) { n_mip_no0++; skip0 = 1; }
         n_mip_batches++;
     }
     if (st.tme) {
@@ -1112,6 +1119,7 @@ void gsgl_flush(void) {
     U1i(U.mxl, (int)mxl_use);
     if (mxl_use) {
         U1i(U.mmin, (int)st.mmin); U1i(U.lcm, (int)st.lcm); U1i(U.mipl, (int)st.mipl); U1f(U.mipk, mipk);
+        U1f(U.mipmin, no0 ? 1.0f : 0.0f);
         for (u32 k = 1; k <= mxl_use; k++) { glActiveTexture(GL_TEXTURE0 + k); glBindTexture(GL_TEXTURE_2D, miptex[k]); }
     }
     glActiveTexture(GL_TEXTURE0);
@@ -1646,7 +1654,8 @@ void gsgl_stats(void) {
         (unsigned long long)n_batches, (unsigned long long)n_draw_verts, (unsigned long long)n_targets_made,
         (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes, (unsigned long long)n_culled);
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
-    LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded)\n", (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0);
+    LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
+        (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
     if (fu_tex_on > 0) LOG("gs: As blends from textures: %llu, texel alpha > 0x80 in %llu, sampling a render target %llu, mip levels only %llu (both not checked; mip levels 1+ never checked)\n",
         (unsigned long long)n_as_tex, (unsigned long long)n_as_texhi, (unsigned long long)n_as_target, (unsigned long long)n_as_mipskip);
     if (n_presents) LOG("gs: %llu presents, %llu gaps over 20 ms (%llu after frame 6600, longest %.1f ms there)\n",
@@ -1754,7 +1763,7 @@ int gsgl_init(int show_window, int scale) {
     UL(rtsize); UL(half); UL(yoff); UL(tex); UL(tme); UL(fst); UL(tfx); UL(tcc); UL(linear); UL(rt24); UL(aem);
     UL(tsize); UL(tmap); UL(wrap); UL(region); UL(ta0); UL(atst); UL(aref); UL(afail_pass); UL(fge); UL(fogcol);
     UL(abe); UL(csel); UL(pabe); UL(fba); UL(abd); UL(sgn); UL(fix);
-    UL(mxl); UL(mmin); UL(lcm); UL(mipl); UL(mipk);
+    UL(mxl); UL(mmin); UL(lcm); UL(mipl); UL(mipk); UL(mipmin);
 #undef UL
     for (int k = 1; k <= 6; k++) { char nm[16]; snprintf(nm, sizeof nm, "u_mip%d", k); U.mip[k] = glGetUniformLocation(prog, nm); }
     cu_dst = glGetUniformLocation(cprog, "u_dst"); cu_src = glGetUniformLocation(cprog, "u_src");

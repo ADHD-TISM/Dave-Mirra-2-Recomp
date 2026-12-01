@@ -1102,6 +1102,18 @@ build 13 s. VU_CHECK=1 over 6000 frames: 1,055,681 runs, 0 mismatches; turbo
 7000 frames 31.4-36.7 s vs 37.1-37.3 s before (not slower). EE translation
 takes 3 s (the launcher message said a minute).
 
+## Dark patches on far road pieces (2026-12-01)
+The user saw dark rectangles far down Woodward's outdoor road. The game
+uploads a texture's mip levels from the level of detail it picks per object
+(see "Mipmapping"), so a far object has no level 0 (TEX0 TBP 0, the frame
+buffer). Per pixel, a corner of such a piece can still compute LOD < 1
+(lodmin down to 0.65 in a Woodward crawl): those pixels read the frame
+buffer as texture. Now a mipmapped batch with TBP 0 holds LOD >= 1
+(u_mipmin; level 0 not decoded). 216 such batches in the Woodward crawl
+(of about 1 million mipmapped). The real GS would read TBP 0 there too, but
+the game expects level 1. Not seen on screen by me yet (the crawl does not
+reach the road); the user's hand test is the check.
+
 ## Player 1 / Player 2 settings (2026-12-01)
 The user found Gamepad On/Off plus Player 2 First/Second gamepad confusing
 (the keyboard silently took player 1 with First gamepad). Now bmx2.ini has
