@@ -760,8 +760,8 @@ static void sync_for_texture(u32 b0, u32 b1);
 static u16 tc_hint[1024];
 /* GS_FEATURES: blends that take As from a texture whose alpha reaches above 0x80, where the
    factor (Cs-Cd)*As+Cd and the like leaves [0,1] and is clamped (see fu_count in gs.c) */
-static int fu_tex_on = -1; static u32 tex_amax;
-static u64 n_as_texhi, n_as_tex, n_as_target;
+static int fu_tex_on; static u32 tex_amax;
+static u64 n_as_texhi, n_as_tex, n_as_target, n_as_mipskip;
 static GLuint texture_from_memory(const gs_draw_state *s) {
     u32 b0, b1; gs_rect_blocks(s->tpsm, s->tbp, s->tbw, 0, 0, 1u << s->tw, 1u << s->th, &b0, &b1);
     sync_for_texture(b0, b1);
@@ -1050,7 +1050,7 @@ void gsgl_flush(void) {
         } else tex = skip0 ? dummy_tex() : texture_from_memory(&st);
         if (fu_tex_on && st.abe && st.alpha_c == 0 && st.tcc &&
             ((st.alpha_a == 1) != (st.alpha_b == 1) || (st.alpha_a == 0) != (st.alpha_b == 0))) {
-            if (src || skip0) n_as_target++;
+            if (src) n_as_target++; else if (skip0) n_as_mipskip++;
             else { n_as_tex++;
                 if (tex_amax > 0x80) { n_as_texhi++;
                     static u8 seen[256 * 4]; u32 k = (st.alpha_a | st.alpha_b << 2 | st.alpha_c << 4 | st.alpha_d << 6) * 4 + (st.tfx & 3);
@@ -1647,8 +1647,8 @@ void gsgl_stats(void) {
         (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes, (unsigned long long)n_culled);
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded)\n", (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0);
-    if (fu_tex_on > 0) LOG("gs: As blends from textures: %llu, texel alpha > 0x80 in %llu, from a render target (not checked) %llu\n",
-        (unsigned long long)n_as_tex, (unsigned long long)n_as_texhi, (unsigned long long)n_as_target);
+    if (fu_tex_on > 0) LOG("gs: As blends from textures: %llu, texel alpha > 0x80 in %llu, sampling a render target %llu, mip levels only %llu (both not checked; mip levels 1+ never checked)\n",
+        (unsigned long long)n_as_tex, (unsigned long long)n_as_texhi, (unsigned long long)n_as_target, (unsigned long long)n_as_mipskip);
     if (n_presents) LOG("gs: %llu presents, %llu gaps over 20 ms (%llu after frame 6600, longest %.1f ms there)\n",
         (unsigned long long)n_presents, (unsigned long long)n_present_gaps, (unsigned long long)n_present_gaps_late, present_gap_max);
     if (ft_from_cyc) {
@@ -1662,7 +1662,7 @@ void gsgl_stats(void) {
 int gsgl_init(int show_window, int scale) {
     S = scale < 1 ? 1 : scale > 4 ? 4 : scale;
     shown = show_window;
-    fu_tex_on = getenv("GS_FEATURES") != 0;
+    fu_tex_on = getenv("GS_FEATURES") != 0 || g_log_gs;
     shot_dir = getenv("GS_SHOT");
     if (getenv("GS_SHOT_EVERY")) shot_every = atoi(getenv("GS_SHOT_EVERY"));
     if (shot_every < 1) shot_every = 1;

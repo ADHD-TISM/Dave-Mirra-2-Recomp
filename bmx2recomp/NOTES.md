@@ -580,12 +580,18 @@ Files: `gs_mem.c` (swizzle), `gs.c` (front end), `gs_gl.c` (GPU back end),
   records each decoded texture's highest alpha and counts As blends on a
   texture whose alpha passes 0x80 ("As blends from textures" exit line).
   Result, all 8 levels: gs.c counters 0; textures: 90-226k As blends per
-  run, 1468 of them on alpha up to 0xff, all A0 B1 C0 D1 MODULATE on a
-  CT32 texture in the boot logo movies (the movie quad: texel alpha 0xff x
-  vertex 0x7f -> As 0xfd). There the GS gives Cs*1.98 - Cd*0.98 and we
-  draw Cs*1.98 (clamped) + 0: the same only where Cd is 0 under the movie
-  (not checked; the movies look right). Not checked: 40-122k As blends per
-  level that sample a render target (its alpha is not known on the CPU).
+  run, 1468 of them on a texture whose decoded block has alpha up to 0xff,
+  all A0 B1 C0 D1 MODULATE on CT32 at tbp 0x1da0 in the boot movies (also
+  in a 400-frame boot run: the Acclaim/Z-Axis logos). amax is over the
+  whole 2^tw x 2^th block, not the texels the quad samples; IPU CSC writes
+  alpha 0, 0x40 or 0x80 only (ipu.c), so the movie's own texels most
+  likely give As = 0x80 * 0x7f >> 7 = 0x7f, which is drawn exactly, and the
+  0xff comes from texels outside the frame (inferred, not checked; see
+  "Movie brightness" below, which this does not change). Not checked:
+  As blends that sample a render target (40-122k per level with mip-only
+  batches, counted together in that run; split since), mip levels 1+,
+  TFX 2 (HIGHLIGHT, As = At + Af can pass 0x80 with At <= 0x80), and the
+  vertex alpha of any vertex but the kicking one.
   Route: Start at frames 1000 and 1800, main menu by ~2200, code 7 from
   frame 2400 (2800 if it misses: the menu comes up later on some runs),
   3x Up, then X 4 times (Freeride, rider, bike, modifiers), Right x level

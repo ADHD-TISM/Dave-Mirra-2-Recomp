@@ -257,7 +257,7 @@ static u64 fu_fix_bad, fu_as_any, fu_as_vhi;   /* blend factors the GL path draw
 static void fu_report(void) {
     LOG("gs: features in %llu prims: blend %llu, Ad factor %llu, FIX>0x80 %llu, Cd as A/B/D %llu, DATE %llu, dither %llu, "
         "COLCLAMP off %llu, PABE %llu, FBA %llu, local->host %llu, Z texture %llu, "
-        "factor not drawable: FIX or two subtracts %llu, any As %llu, vertex As>0x80 %llu (texel As: gs_gl line)\n",
+        "factor not drawable: FIX or two subtracts %llu, any As %llu, vertex As>0x80 %llu (kicking vertex only; texel As: the 'As blends from textures' line)\n",
         fu_n, fu_abe, fu_ad, fu_fixhi, fu_ad_d, fu_date, fu_dthe, fu_noclamp, fu_pabe, fu_fba, fu_l2h_count, fu_zread,
         fu_fix_bad, fu_as_any, fu_as_vhi);
 }
