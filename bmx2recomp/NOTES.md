@@ -1102,6 +1102,25 @@ build 13 s. VU_CHECK=1 over 6000 frames: 1,055,681 runs, 0 mismatches; turbo
 7000 frames 31.4-36.7 s vs 37.1-37.3 s before (not slower). EE translation
 takes 3 s (the launcher message said a minute).
 
+## Pads in any XInput slot + pad log (2026-12-01)
+A player reported (v1.0.0, Windows) that the controller did not work with
+Gamepad on. Player 1 read only XInput slot 0 and player 2 only slot 1, so a
+pad that Windows put in a later slot (a virtual pad from Steam Input,
+DS4Windows or ViGEm, a wheel, or a pad connected earlier taking slot 0)
+read as nothing. Now pad_vsync reads all 4 slots once per vblank
+(scan_pads); player 1 takes the first slot that has a pad, player 2 the
+second (pad2 = gamepad2) or the first (gamepad1); vibration goes to each
+player's slot, slots 2-3 included. Empty slots are retried every 45 + 15 *
+slot frames. The log now always has: the XInput DLL loaded and the gamepad
+and pad2 settings, each slot's pad connecting or going, and which slot each
+player uses or "has no gamepad". Still XInput only on Windows: PlayStation,
+Switch and DirectInput pads need Steam Input or DS4Windows (SDL on Windows
+not done). Tested with the user's Xbox pad: slot 0 as before (buttons, and
+vibration felt on a grind); and with a temporary build that read slot n
+from real slot n-1: player 1 used slot 1, 156 button changes reached the
+game, vibration was sent to slot 1 (the shim did not move vibration, so it
+was not felt there). Linux (SDL) builds too; not run with a pad.
+
 ## Player 2 (2026-11-21)
 pad.c now feeds port 1 slot 0 as well. bmx2.ini pad2 (launcher Gameplay tab):
 gamepad2 (default) = the second XInput pad is player 2; gamepad1 = the first

@@ -15,11 +15,13 @@
  *   +0x72 currentTask (1 = info ready)
  *
  * Port 0 slot 0 (player 1) is a DualShock 2 fed from the keyboard (window
- * focused) and the first XInput controller. Port 1 slot 0 (player 2) is the
- * second XInput controller (bmx2.ini pad2 = gamepad2, the default), or the
- * first one (pad2 = gamepad1: then player 1 is the keyboard alone), or off
- * (pad2 = off). Player 2 reads as plugged in only while that controller is
- * connected. Multitap slots 1-3 read as disconnected.
+ * focused) and the first XInput controller found (the lowest XInput slot with
+ * a pad, not always slot 0). Port 1 slot 0 (player 2) is the second one found
+ * (bmx2.ini pad2 = gamepad2, the default), or the first one (pad2 = gamepad1:
+ * then player 1 is the keyboard alone), or off (pad2 = off). Player 2 reads as
+ * plugged in only while that controller is connected. Multitap slots 1-3 read
+ * as disconnected. The log always says which XInput DLL was loaded, each slot
+ * a pad appears in or leaves, and which slot each player uses.
  *
  * PAD_SCRIPT (player 1) and PAD2_SCRIPT (player 2, which then reads as
  * plugged in) = "frame:buttons[,frame:buttons...]" press buttons from a frame
@@ -71,19 +73,39 @@ static void xi_load(void);
 static u16 rumble_now[4];               /* last motor values sent per XInput slot: large << 8 | small */
 #define RUMBLE_UNKNOWN 0xffff           /* not delivered: the game never makes it (small is 0/1) */
 static int xi_present[4];               /* the slot's last reads found a pad */
+static void slot_seen(DWORD idx, int present) {   /* always logged: player reports need it */
+    if (xi_present[idx] == present) return;
+    xi_present[idx] = present;
+    LOG("pad: XInput slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
+}
 static int xi_read(DWORD idx, xi_state *x) {
     static u64 retry_at[4]; static int misses[4];
     if (!xi_tried) xi_load();
     if (!xi_get || idx > 3 || g_frame < retry_at[idx]) return 0;
-    if (xi_get(idx, x) == 0) { misses[idx] = 0; xi_present[idx] = 1; return 1; }
+    if (xi_get(idx, x) == 0) { misses[idx] = 0; slot_seen(idx, 1); return 1; }
     /* a connected pad that misses one read (a wireless blip) is retried next frame;
-       only after 3 misses in a row is the slot treated as empty */
-    if (++misses[idx] >= 3) { retry_at[idx] = g_frame + 60; rumble_now[idx] = RUMBLE_UNKNOWN; xi_present[idx] = 0; }   /* resend vibration on replug */
+       only after 3 misses in a row is the slot treated as empty. Empty slots are
+       tried again every 0.75-1.5 s (45 + 15 * slot frames), so the slow empty-slot
+       reads seldom fall on one frame. */
+    if (++misses[idx] >= 3) {
+        retry_at[idx] = g_frame + 45 + 15 * idx;
+        rumble_now[idx] = RUMBLE_UNKNOWN;   /* resend vibration on replug */
+        slot_seen(idx, 0);
+    }
     return 0;
+}
+
+/* the n-th XInput slot (0-based) that has a pad, or -1: player 1 takes the first pad
+   found, wherever Windows put it (a virtual pad from Steam or DS4Windows, a wheel or a
+   pad plugged in earlier can take slot 0) */
+static int nth_pad(int n) {
+    for (int s = 0; s < 4; s++) if (xi_present[s] && n-- == 0) return s;
+    return -1;
 }
 
 static void xi_load(void) {
     xi_tried = 1;
+    const char *from = "none";
 #ifdef _WIN32
     const char *dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
     for (int i = 0; i < 3 && !xi_get; i++) {
@@ -91,18 +113,38 @@ static void xi_load(void) {
         if (m) {
             xi_get = (DWORD (WINAPI *)(DWORD, xi_state *))(void *)GetProcAddress(m, "XInputGetState");
             xi_set = (DWORD (WINAPI *)(DWORD, xi_vibration *))(void *)GetProcAddress(m, "XInputSetState");
+            if (xi_get) from = dlls[i];
         }
     }
 #else
-    xi_get = plat_xinput_get; xi_set = plat_xinput_set;
+    xi_get = plat_xinput_get; xi_set = plat_xinput_set; from = "SDL game controllers";
 #endif
+    LOG("pad: gamepads %s (bmx2.ini gamepad = %d, pad2 = %s), read through %s%s\n",
+        g_cfg.gamepad ? "on" : "off", g_cfg.gamepad, g_cfg.pad2 == 0 ? "off" : g_cfg.pad2 == 2 ? "gamepad1" : "gamepad2",
+        from, xi_get ? "" : ": no XInput, gamepads cannot work");
 }
 
-/* the XInput slot that is this player's pad, or -1 */
+/* the XInput slot that is this player's pad, or -1: player 1 the first pad found,
+   player 2 the second (pad2 = gamepad2) or the first (pad2 = gamepad1) */
 static int player_slot(int port) {
     if (!g_cfg.gamepad) return -1;
-    if (port == 0) return g_cfg.pad2 == 2 ? -1 : 0;
-    return g_cfg.pad2 == 0 ? -1 : g_cfg.pad2 == 2 ? 0 : 1;
+    if (port == 0) return g_cfg.pad2 == 2 ? -1 : nth_pad(0);
+    return g_cfg.pad2 == 0 ? -1 : nth_pad(g_cfg.pad2 == 2 ? 0 : 1);
+}
+
+/* once per vblank: read every slot, then log which slot each player uses when it changes */
+static xi_state xs[4]; static int xs_ok[4];
+static void scan_pads(void) {
+    for (DWORD s = 0; s < 4; s++) xs_ok[s] = g_cfg.gamepad && xi_read(s, &xs[s]);
+    static int was[2] = { -2, -2 };
+    for (int p = 0; p < 2; p++) {
+        int s = player_slot(p);
+        if (s == was[p]) continue;
+        was[p] = s;
+        if (s >= 0) LOG("pad: player %d uses the pad in XInput slot %d\n", p + 1, s);
+        else if (g_cfg.gamepad && (p == 0 ? g_cfg.pad2 != 2 : g_cfg.pad2 != 0))
+            LOG("pad: player %d has no gamepad (none found%s)\n", p + 1, p == 1 && g_cfg.pad2 == 1 ? " beyond player 1's" : "");
+    }
 }
 
 static u64 rumble_retry[4];             /* a send failed (no pad): next try at this frame */
@@ -243,10 +285,10 @@ static int read_host(int port, pad_in *p) {
     p->buttons = 0; p->lx = p->ly = p->rx = p->ry = 0x80;
     if (nscripts[port] < 0) script_load(port);
     for (int i = 0; i < nscripts[port]; i++) if (scripts[port][i].frame <= g_frame) p->buttons = scripts[port][i].buttons;
-    xi_state x;
+    int s = player_slot(port);
     if (port == 1) {
         int connected = nscripts[1] > 0;
-        if (g_cfg.pad2 && g_cfg.gamepad && xi_read(g_cfg.pad2 == 2 ? 0 : 1, &x)) { gamepad_in(p, &x); connected = 1; }
+        if (s >= 0 && xs_ok[s]) { gamepad_in(p, &xs[s]); connected = 1; }
         return connected;
     }
 
@@ -267,7 +309,7 @@ static int read_host(int port, pad_in *p) {
 #undef K
     }
 
-    if (g_cfg.gamepad && g_cfg.pad2 != 2 && xi_read(0, &x)) gamepad_in(p, &x);
+    if (s >= 0 && xs_ok[s]) gamepad_in(p, &xs[s]);
     if (intro_press()) p->buttons |= B_START;
     return 1;
 }
@@ -348,6 +390,7 @@ static void write_frame(int port, int slot, const pad_in *in, int plugged) {
 
 void pad_vsync(void) {
     static u16 last[2]; static int was[2] = { -1, -1 };
+    scan_pads();
     for (int p = 0; p < 2; p++) {
         pad_in in;
         int plugged = read_host(p, &in);
@@ -375,7 +418,7 @@ void pad_vsync(void) {
             int idx = player_slot(p);
             if (idx >= 0 && g_cfg.rumble && was[p] == 1) v[idx] |= rumble_read(p);
         }
-        for (int i = 0; i < 2; i++) rumble_send(i, v[i]);
+        for (int i = 0; i < 4; i++) rumble_send(i, v[i]);
     }
 }
 
