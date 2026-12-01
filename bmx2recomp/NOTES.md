@@ -1113,7 +1113,7 @@ gamepad / Off; the menu says Gamepad 2 or Gamepad 1). The Gamepad setting is
 gone from both. config_load moves old settings and writes them back (so
 RecompLauncher shows a choice): pad2 = gamepad1 -> pad1 = keyboard, pad2 =
 gamepad; gamepad2 -> gamepad1/gamepad; gamepad = 0 -> keyboard/off (and
-gamepad = 1). The bmx2.ini gamepad key still works as a master switch. With
+gamepad = 1). An old gamepad = 0 is moved once like this (not a lasting switch). With
 both players off the pads, the pause menu still reads gamepad slot 0. No
 mouse: the game never used one. Tested headless with 5 ini files (old and
 new values): the right player got the pad and the file was rewritten as
@@ -1147,7 +1147,7 @@ and one plat_sdlpad_pump() call per vblank and per paused menu frame.
   update pads without the event loop, reads the pads and finds new ones, SDL_PeepEvents takes the connect and disconnect events,
   SDL_FlushEvents drops the rest. Hints: JOYSTICK_ALLOW_BACKGROUND_EVENTS = 1
   (our window is not SDL's), JOYSTICK_THREAD = 1. Rumble as on Linux. At exit
-  an atexit hook (registered after pad.c's motor stop, so it runs later)
+  an atexit hook (registered before pad.c's motor stop, so it runs after it: atexit is last in, first out)
   calls SDL_QuitSubSystem(GAMEPAD) so PlayStation/Switch pads get their stop.
 - The setup step (bmx2launcher.py ensure_sdl, launcher 13) downloads the
   official SDL3-3.4.20-win32-x64.zip (1,166,032 bytes, SHA-256 pinned from

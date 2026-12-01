@@ -147,7 +147,7 @@
         { "label": "Gamepad 1", "set": { "pad1": "gamepad1", "gamepad": "1" } },
         { "label": "Keyboard", "set": { "pad1": "keyboard" } }
       ],
-      "defaults": { "pad1": "gamepad1" }
+      "defaults": { "pad1": "gamepad1", "gamepad": "1" }
     },
     {
       "id": "rumble", "label": "Vibration", "group": "Controls",
@@ -165,7 +165,7 @@
         { "label": "Next gamepad", "set": { "pad2": "gamepad", "gamepad": "1" } },
         { "label": "Off", "set": { "pad2": "off" } }
       ],
-      "defaults": { "pad2": "gamepad" }
+      "defaults": { "pad2": "gamepad", "gamepad": "1" }
     },
     {
       "id": "keys", "label": "Keyboard", "group": "Controls",
