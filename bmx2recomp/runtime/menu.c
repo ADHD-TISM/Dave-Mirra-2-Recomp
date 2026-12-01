@@ -37,15 +37,15 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD, IT_RUMBLE, IT_PAD2, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution",
-    "Sound", "Volume", "Controls", "Gamepad", "Vibration", "Player 2 pad", "Exit game",
+    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Exit game",
 };
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
-    [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_VOLUME] = "volume", [IT_PAD] = "gamepad",
+    [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_VOLUME] = "volume", [IT_PAD1] = "pad1",
     [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2",
 };
 
@@ -62,9 +62,9 @@ static void value_text(int i, char *out, size_t n) {
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
     case IT_SCALE: snprintf(out, n, "%dx%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : ""); break;
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
-    case IT_PAD: snprintf(out, n, "%s", g_cfg.gamepad ? "On" : "Off"); break;
+    case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
-    case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "Off" : g_cfg.pad2 == 2 ? "First gamepad" : "Second gamepad"); break;
+    case IT_PAD2: snprintf(out, n, "%s", !g_cfg.pad2 ? "Off" : g_cfg.pad1 ? "Gamepad 2" : "Gamepad 1"); break;
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
     }
 }
@@ -77,9 +77,10 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_FULL: snprintf(out, n, "%d", gsgl_is_fullscreen()); break;
     case IT_SCALE: snprintf(out, n, "%d", gsgl_scale()); break;
     case IT_VOLUME: snprintf(out, n, "%d", g_spu_volume); break;
-    case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "off" : g_cfg.pad2 == 2 ? "gamepad1" : "gamepad2"); break;
+    case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "gamepad1" : "keyboard"); break;
+    case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 ? "gamepad" : "off"); break;
     default: snprintf(out, n, "%d", i == IT_WIDE ? g_cfg.widescreen : i == IT_VSYNC ? g_cfg.vsync :
-                      i == IT_PAD ? g_cfg.gamepad : g_cfg.rumble); break;
+                      g_cfg.rumble); break;
     }
 }
 
@@ -94,9 +95,9 @@ static void change(int i, int dir) {
     case IT_SCALE: { int s = gsgl_scale() + dir; if (s < 1) s = 4; if (s > 4) s = 1; gsgl_request_scale(s); break; }
     case IT_VOLUME: { int v = g_spu_volume + dir * 10; if (v < 0) v = 0; if (v > 100) v = 100;
                       if (v == g_spu_volume) return; g_spu_volume = v; break; }
-    case IT_PAD: g_cfg.gamepad = !g_cfg.gamepad; break;
+    case IT_PAD1: g_cfg.pad1 = !g_cfg.pad1; break;
     case IT_RUMBLE: g_cfg.rumble = !g_cfg.rumble; break;
-    case IT_PAD2: g_cfg.pad2 = (g_cfg.pad2 + (dir > 0 ? 1 : 2)) % 3; break;
+    case IT_PAD2: g_cfg.pad2 = !g_cfg.pad2; break;
     default: return;
     }
     dirty[i] = 1;

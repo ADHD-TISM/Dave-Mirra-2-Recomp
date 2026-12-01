@@ -110,16 +110,17 @@ A gamepad works as the PS2 pad, with the buttons in the Xbox layout
 (A = Cross, B = Circle, X = Square, Y = Triangle; a PlayStation pad's
 buttons are the PS2's own). On Windows the setup step downloads SDL3 (about
 1.2 MB) for PlayStation, Switch Pro and other pads; without it only
-Xbox-style pads work. A second gamepad is player 2, for Multiplayer.
-With only one gamepad, set **Player 2** to **First gamepad**: the gamepad is
-then player 2 and the keyboard player 1. **F11** or **Alt+Enter** toggles
+Xbox-style pads work. **Player 1** is the first gamepad and the keyboard
+(**Gamepad 1**), or the keyboard alone (**Keyboard**). **Player 2**, for
+Multiplayer, is the next gamepad: the second one, or the first one when
+Player 1 is on **Keyboard**. **F11** or **Alt+Enter** toggles
 fullscreen. In RecompLauncher's Big Picture mode the game starts fullscreen.
 
 ## Settings
 
 The game's page in RecompLauncher has the settings: internal resolution,
 window mode, widescreen (16:9), picture shape, picture filter, V-Sync, intro
-movies, volume, gamepad, vibration and player 2. Internal resolution 2-4 also
+movies, volume, player 1, player 2 and vibration. Internal resolution 2-4 also
 smooths edges. The game vibrates the pad only while grinding and on a few
 surfaces, as on the PS2.
 

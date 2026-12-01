@@ -1102,6 +1102,23 @@ build 13 s. VU_CHECK=1 over 6000 frames: 1,055,681 runs, 0 mismatches; turbo
 7000 frames 31.4-36.7 s vs 37.1-37.3 s before (not slower). EE translation
 takes 3 s (the launcher message said a minute).
 
+## Player 1 / Player 2 settings (2026-12-01)
+The user found Gamepad On/Off plus Player 2 First/Second gamepad confusing
+(the keyboard silently took player 1 with First gamepad). Now bmx2.ini has
+pad1 = gamepad1 (the first gamepad and the keyboard, default) | keyboard
+(the keyboard alone) and pad2 = gamepad (the next gamepad: the second, or
+the first when player 1 is the keyboard, default) | off. RecompLauncher and
+the in-game menu show Player 1 (Gamepad 1 / Keyboard) and Player 2 (Next
+gamepad / Off; the menu says Gamepad 2 or Gamepad 1). The Gamepad setting is
+gone from both. config_load moves old settings and writes them back (so
+RecompLauncher shows a choice): pad2 = gamepad1 -> pad1 = keyboard, pad2 =
+gamepad; gamepad2 -> gamepad1/gamepad; gamepad = 0 -> keyboard/off (and
+gamepad = 1). The bmx2.ini gamepad key still works as a master switch. With
+both players off the pads, the pause menu still reads gamepad slot 0. No
+mouse: the game never used one. Tested headless with 5 ini files (old and
+new values): the right player got the pad and the file was rewritten as
+above. Not tested by hand yet: the in-game menu's new items.
+
 ## Gamepads through SDL on Windows (2026-12-01)
 Windows now reads pads through SDL3 when SDL3.dll is next to bmx2.exe, so
 PlayStation 4/5, Switch Pro and DirectInput pads work without Steam Input or

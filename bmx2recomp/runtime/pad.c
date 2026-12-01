@@ -15,9 +15,10 @@
  *   +0x72 currentTask (1 = info ready)
  *
  * Port 0 slot 0 (player 1) is a DualShock 2 fed from the keyboard (window
- * focused) and an XInput controller; port 1 slot 0 (player 2) another one
- * (bmx2.ini pad2 = gamepad2, the default), or the only one (pad2 = gamepad1:
- * then player 1 is the keyboard alone), or none (pad2 = off). Each player keeps
+ * focused) and a gamepad (bmx2.ini pad1 = gamepad1, the default; pad1 =
+ * keyboard: the keyboard alone); port 1 slot 0 (player 2) the next gamepad
+ * (pad2 = gamepad, the default: the first one when player 1 is the keyboard),
+ * or none (pad2 = off). Each player keeps
  * its pad while it is connected; a player without one takes the lowest free
  * XInput slot with a pad (not always slot 0), player 1 first, and both are
  * picked again when those settings change (scan_pads). Player 2 reads as
@@ -124,8 +125,8 @@ static void xi_load(void) {
 #else
     xi_get = plat_xinput_get; xi_set = plat_xinput_set; from = "SDL game controllers";
 #endif
-    LOG("pad: gamepads %s (bmx2.ini gamepad = %d, pad2 = %s), read through %s%s\n",
-        g_cfg.gamepad ? "on" : "off", g_cfg.gamepad, g_cfg.pad2 == 0 ? "off" : g_cfg.pad2 == 2 ? "gamepad1" : "gamepad2",
+    LOG("pad: gamepads %s (bmx2.ini pad1 = %s, pad2 = %s), read through %s%s\n",
+        g_cfg.gamepad ? "on" : "off", g_cfg.pad1 ? "gamepad1" : "keyboard", g_cfg.pad2 ? "gamepad" : "off",
         from, xi_get ? "" : ": no XInput, gamepads cannot work");
 }
 
@@ -137,7 +138,7 @@ static int player_slot(int port) { return g_cfg.gamepad ? cur_slot[port] : -1; }
 /* once per vblank: read every slot, then give each player a pad. A player keeps its
    pad while that slot has one (a second pad never takes over a pad in use); a player
    without one takes the first free slot with a pad: player 1 first, then player 2
-   (pad2 = gamepad2), or player 2 alone (pad2 = gamepad1). Logged when it changes. */
+   (pad1 = gamepad1), then player 2 (pad2 = gamepad). Logged when it changes. */
 static xi_state xs[4]; static int xs_ok[4];
 static void scan_pads(void) {
     if (!xi_tried) xi_load();
@@ -145,10 +146,10 @@ static void scan_pads(void) {
     plat_sdlpad_pump();   /* SDL3.dll: read the pads, take connects and disconnects (no-op without it) */
 #endif
     for (DWORD s = 0; s < 4; s++) xs_ok[s] = g_cfg.gamepad && xi_read(s, &xs[s]);
-    int want[2] = { g_cfg.gamepad && g_cfg.pad2 != 2, g_cfg.gamepad && g_cfg.pad2 != 0 };
-    {   /* the gamepad or player 2 setting changed (in-game menu): pick both pads again,
-           so e.g. First gamepad -> Second gamepad gives the only pad back to player 1 */
-        static int cfg_was = -1; int cfg = g_cfg.gamepad * 3 + g_cfg.pad2;
+    int want[2] = { g_cfg.gamepad && g_cfg.pad1, g_cfg.gamepad && g_cfg.pad2 };
+    {   /* the player 1 or player 2 setting changed (in-game menu): pick both pads again,
+           so e.g. Player 1 Keyboard -> Gamepad 1 gives the only pad back to player 1 */
+        static int cfg_was = -1; int cfg = g_cfg.gamepad * 4 + g_cfg.pad1 * 2 + g_cfg.pad2;
         if (cfg != cfg_was) { cfg_was = cfg; cur_slot[0] = cur_slot[1] = -1; }
     }
     for (int p = 0; p < 2; p++) {
@@ -164,8 +165,8 @@ static void scan_pads(void) {
         if (s == was[p]) continue;
         was[p] = s;
         if (s >= 0) LOG("pad: player %d uses the pad in gamepad slot %d\n", p + 1, s);
-        else if (g_cfg.gamepad && (p == 0 ? g_cfg.pad2 != 2 : g_cfg.pad2 != 0))
-            LOG("pad: player %d has no gamepad (none found%s)\n", p + 1, p == 1 && g_cfg.pad2 == 1 ? " beyond player 1's" : "");
+        else if (want[p])
+            LOG("pad: player %d has no gamepad (none found%s)\n", p + 1, p == 1 && want[0] ? " beyond player 1's" : "");
     }
 }
 
@@ -203,7 +204,8 @@ int pad_menu_buttons(void) {
            does not run while paused): probe player 1's last slot (0 if it never had
            one), or the first slot player 2 does not use, once a second, so a pad
            turned back on can still work the menu */
-        if (g_menu_open && slot[0] < 0 && g_cfg.pad2 != 2)
+        /* (also with player 1 on the keyboard and player 2 off: no pad would work the menu otherwise) */
+        if (g_menu_open && slot[0] < 0 && (g_cfg.pad1 || slot[1] < 0))
             slot[0] = last_slot0 != slot[1] ? last_slot0 : slot[1] == 0 ? 1 : 0;
     }
     else if (g_menu_open) slot[0] = 0;

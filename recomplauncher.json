@@ -141,13 +141,13 @@
       "defaults": { "volume": "100" }
     },
     {
-      "id": "gamepad", "label": "Gamepad", "group": "Controls",
-      "help": "A gamepad as the PS2 pad: A is Cross, B Circle, X Square, Y Triangle. Xbox pads; PlayStation, Switch Pro and others through SDL3 (not tested with those yet).",
+      "id": "pad1", "label": "Player 1", "group": "Controls",
+      "help": "Gamepad 1: the first gamepad, and the keyboard too. A is Cross, B Circle, X Square, Y Triangle. Xbox pads; PlayStation, Switch Pro and others through SDL3 (not tested with those yet).",
       "choices": [
-        { "label": "On", "set": { "gamepad": "1" } },
-        { "label": "Keyboard only", "set": { "gamepad": "0" } }
+        { "label": "Gamepad 1", "set": { "pad1": "gamepad1", "gamepad": "1" } },
+        { "label": "Keyboard", "set": { "pad1": "keyboard" } }
       ],
-      "defaults": { "gamepad": "1" }
+      "defaults": { "pad1": "gamepad1" }
     },
     {
       "id": "rumble", "label": "Vibration", "group": "Controls",
@@ -160,13 +160,12 @@
     },
     {
       "id": "pad2", "label": "Player 2", "group": "Controls",
-      "help": "For Multiplayer. With one gamepad, give it to player 2 and play player 1 on the keyboard.",
+      "help": "For Multiplayer: the next gamepad. With Player 1 on Keyboard, player 2 gets the first gamepad.",
       "choices": [
-        { "label": "Second gamepad", "set": { "pad2": "gamepad2" } },
-        { "label": "First gamepad", "set": { "pad2": "gamepad1" } },
+        { "label": "Next gamepad", "set": { "pad2": "gamepad", "gamepad": "1" } },
         { "label": "Off", "set": { "pad2": "off" } }
       ],
-      "defaults": { "pad2": "gamepad2" }
+      "defaults": { "pad2": "gamepad" }
     },
     {
       "id": "keys", "label": "Keyboard", "group": "Controls",

@@ -11,7 +11,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 
 bmx2_cfg g_cfg = {
     .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .smooth = 1,
-    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad2 = 1, .rumble = 1,
+    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
         [CFG_START] = { VK_RETURN }, [CFG_SELECT] = { VK_BACK, VK_RSHIFT },
@@ -63,6 +63,10 @@ static char *trim(char *s) {
     return s;
 }
 
+/* old pad settings seen while reading (config_load moves them to pad1/pad2) */
+static int pad1_given, pad2_old_first, pad2_old;
+int config_save(const char *const *keys, const char *const *vals, int nkeys);
+
 static int as_bool(const char *v) { return !_stricmp(v, "1") || !_stricmp(v, "on") || !_stricmp(v, "true") || !_stricmp(v, "yes"); }
 
 static void set(const char *k, char *v, int line) {
@@ -84,7 +88,13 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "widescreen")) g_cfg.widescreen = as_bool(v);
     else if (!_stricmp(k, "skip_intro")) g_cfg.skip_intro = as_bool(v);
     else if (!_stricmp(k, "rumble")) g_cfg.rumble = as_bool(v);
-    else if (!_stricmp(k, "pad2")) g_cfg.pad2 = !_stricmp(v, "off") || !_stricmp(v, "0") ? 0 : !_stricmp(v, "gamepad1") ? 2 : 1;
+    else if (!_stricmp(k, "pad1")) { g_cfg.pad1 = _stricmp(v, "keyboard") != 0; pad1_given = 1; }
+    else if (!_stricmp(k, "pad2")) {
+        g_cfg.pad2 = !(!_stricmp(v, "off") || !_stricmp(v, "0"));
+        /* before pad1 (v1.0.1): gamepad2 = the second pad, gamepad1 = the first pad and player 1 the keyboard */
+        pad2_old = !_stricmp(v, "gamepad1") || !_stricmp(v, "gamepad2");
+        pad2_old_first = !_stricmp(v, "gamepad1");
+    }
     /* debug switches the runtime reads from the environment (once, lazily) */
     else if (!_stricmp(k, "async_tex_sync")) { if (as_bool(v)) _putenv("GS_ASYNC_TEX_SYNC=1"); }
     else if (!_stricmp(k, "exact_gs_sync")) {}   /* old key: exact is the default now */
@@ -127,6 +137,16 @@ void config_load(const char *path) {
     }
     fclose(f);
     LOG("config: read %s\n", path);
+    /* old pad settings to the Player 1 / Player 2 pair, written back so RecompLauncher shows them:
+       pad2 = gamepad1 -> pad1 = keyboard, pad2 = gamepad; gamepad = 0 -> both keyboard/off */
+    if (pad2_old || !g_cfg.gamepad) {
+        if (pad2_old_first && !pad1_given) g_cfg.pad1 = 0;
+        if (!g_cfg.gamepad) { g_cfg.pad1 = 0; g_cfg.pad2 = 0; g_cfg.gamepad = 1; }
+        const char *keys[] = { "pad1", "pad2", "gamepad" };
+        const char *vals[] = { g_cfg.pad1 ? "gamepad1" : "keyboard", g_cfg.pad2 ? "gamepad" : "off", "1" };
+        LOG("config: old pad settings moved to pad1 = %s, pad2 = %s\n", vals[0], vals[1]);
+        config_save(keys, vals, 3);
+    }
 }
 
 /* The in-game menu (menu.c) changed these settings: write them into bmx2.ini.
