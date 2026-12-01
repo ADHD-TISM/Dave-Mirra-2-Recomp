@@ -21,8 +21,9 @@ built on your PC from your own disc image, in
 - Keyboard and Xbox-style gamepads.
 - Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
 
-Known gaps: none seen in play. A few rarely used PS2 blend cases would be
-drawn approximately; the checks so far found none in the levels.
+Known gaps: none seen in play. A few rarely used PS2 graphics features
+(destination alpha test, dithering, some blend factors) are left out or
+drawn differently; the checks so far found none of them used in the levels.
 
 ## Requirements
 
