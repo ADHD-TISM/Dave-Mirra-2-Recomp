@@ -2,9 +2,9 @@
  * on Linux, so PlayStation 4/5, Switch Pro and DirectInput pads work as well as
  * Xbox ones. SDL3.dll (the official release, zlib licence) is loaded at run time
  * from the exe's folder; the setup step puts it there. Without it pad.c uses
- * XInput itself. Only SDL's gamepad part is used: no SDL window, no event pump
- * (SDL_PumpEvents would dispatch the game window's messages): SDL_UpdateGamepads
- * reads the pads and finds new ones, SDL_PeepEvents takes the connect/disconnect
+ * XInput itself. Only SDL's gamepad part is used: no SDL window and no event
+ * loop (SDL_PumpEvents wants the main thread; the pads are read on the EE thread).
+ * SDL_UpdateGamepads, SDL's way to update pads without it, reads them and finds new ones, SDL_PeepEvents takes the connect/disconnect
  * events, and the rest of the queue is flushed. The SDL3 ABI used here (functions,
  * enums, the gamepad device event) is stable within SDL 3.x. Linux keeps SDL2
  * (plat_sdl.c). See NOTES.md "Gamepads through SDL on Windows". */
@@ -95,7 +95,7 @@ int plat_sdlpad_open(char *why, int n) {
     int v = S.GetVersion();     /* major * 1000000 + minor * 1000 + micro */
     if (v / 1000000 != 3) { snprintf(why, n, "SDL3.dll is version %d.%d.%d, not 3.x", v / 1000000, v / 1000 % 1000, v % 1000); return 0; }
     S.SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");   /* the window is not SDL's: read pads always, as XInput does */
-    S.SetHint("SDL_JOYSTICK_THREAD", "1");                    /* raw input devices on SDL's own thread (no message pump here) */
+    S.SetHint("SDL_JOYSTICK_THREAD", "1");                    /* device-change notifications on SDL's own thread (SDL3's default; set for older 3.x) */
     if (!S.Init(SDL_INIT_GAMEPAD)) { snprintf(why, n, "SDL_Init failed: %s", S.GetError()); return 0; }
     sdl_on = 1;
     /* at exit, after pad.c's motor stop (registered later, so it runs first): close the pads, which

@@ -592,16 +592,16 @@ def ensure_sdl(P, accept, log):
             fetch(SDL_URL, z, log, SDL_SHA256, "SDL3")
             tmp = P.sdldir + ".tmp"
             shutil.rmtree(tmp, ignore_errors=True)
-            safe_extract(z, tmp)          # SDL3.dll, LICENSE.txt (the licence notice) and README.md
+            safe_extract(z, tmp)          # SDL3.dll, LICENSE.txt (the licence notice), README.md, INSTALL.md
             if not os.path.isfile(os.path.join(tmp, SDL_DLL)):
                 raise Fail("the SDL3 download has no %s" % SDL_DLL)
             _mark_tool(tmp, SDL_NAME)
             replace_dir(tmp, P.sdldir)
-            os.remove(z)
-            try:
-                os.remove(failed)
-            except OSError:
-                pass
+            for f in (z, failed):         # SDL is installed now: a file held open (a virus scan) must not stop the copy
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
         src, dst = os.path.join(P.sdldir, SDL_DLL), os.path.join(P.game, SDL_DLL)
         if os.path.isdir(P.game) and not (os.path.isfile(dst) and sha256_file(dst) == sha256_file(src)):
             shutil.copyfile(src, dst + ".tmp")

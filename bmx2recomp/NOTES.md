@@ -1125,9 +1125,9 @@ and one plat_sdlpad_pump() call per vblank and per paused menu frame.
   numbers match SDL2's (SOUTH = Xbox A = Cross). Pads are opened by instance
   ID (SDL_GetGamepads at start, SDL_free on the list); the start's queued
   ADDED events are skipped because those IDs are already open.
-- No SDL window and no SDL_PumpEvents (it would dispatch the game window's
-  messages on the EE thread): SDL_UpdateGamepads reads the pads and finds new
-  ones, SDL_PeepEvents takes the connect and disconnect events,
+- No SDL window and no SDL_PumpEvents (it asserts the main thread; the pads
+  are read on the EE thread): SDL_UpdateGamepads, SDL's documented way to
+  update pads without the event loop, reads the pads and finds new ones, SDL_PeepEvents takes the connect and disconnect events,
   SDL_FlushEvents drops the rest. Hints: JOYSTICK_ALLOW_BACKGROUND_EVENTS = 1
   (our window is not SDL's), JOYSTICK_THREAD = 1. Rumble as on Linux. At exit
   an atexit hook (registered after pad.c's motor stop, so it runs later)
