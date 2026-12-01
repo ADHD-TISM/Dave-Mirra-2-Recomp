@@ -104,9 +104,10 @@ static void xi_load(void) {
     xi_tried = 1;
     const char *from = "none";
 #ifdef _WIN32
-    /* SDL2.dll next to the exe first (every kind of pad), else XInput (Xbox-style pads only) */
+    /* SDL3.dll next to the exe first (every kind of pad), else XInput (Xbox-style pads only) */
     static char sdl_why[128];
     if (plat_sdlpad_open(sdl_why, sizeof sdl_why)) {   /* also with gamepad = 0: the menu can still read a pad */
+        /* cdecl functions in WINAPI pointers: the same convention on x86-64, the only target */
         xi_get = (DWORD (WINAPI *)(DWORD, xi_state *))plat_xinput_get;
         xi_set = (DWORD (WINAPI *)(DWORD, xi_vibration *))plat_xinput_set;
         from = sdl_why;
@@ -141,7 +142,7 @@ static xi_state xs[4]; static int xs_ok[4];
 static void scan_pads(void) {
     if (!xi_tried) xi_load();
 #ifdef _WIN32
-    plat_sdlpad_pump();   /* SDL2.dll: read the pads, take connects and disconnects (no-op without it) */
+    plat_sdlpad_pump();   /* SDL3.dll: read the pads, take connects and disconnects (no-op without it) */
 #endif
     for (DWORD s = 0; s < 4; s++) xs_ok[s] = g_cfg.gamepad && xi_read(s, &xs[s]);
     int want[2] = { g_cfg.gamepad && g_cfg.pad2 != 2, g_cfg.gamepad && g_cfg.pad2 != 0 };

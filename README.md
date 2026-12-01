@@ -18,7 +18,8 @@ built on your PC from your own disc image, in
 - The intro movies, menus, saving and loading on a memory card.
 - All 8 levels, at 60 fps.
 - Music, sound effects and movie sound.
-- Keyboard and gamepads: Xbox, PlayStation 4 and 5, Switch Pro and most others.
+- Keyboard and Xbox-style gamepads; PlayStation 4 and 5, Switch Pro and
+  other pads through SDL3 (not tested with those pads yet).
 - Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
@@ -35,8 +36,8 @@ drawn differently; the checks so far found none of them used in the levels.
   chdman `createcd` or `createdvd`). Other regions do not work.
 
 On Windows you do not need to install a compiler or Python. The setup step
-downloads its own build tools (about 200 MB) into the game's folder and writes
-nothing outside it.
+downloads its own build tools and SDL3 for gamepads (about 200 MB) into the
+game's folder and writes nothing outside it.
 
 **Linux:** the game is built with your system's tools. Install a C compiler,
 Python 3, and the SDL2, OpenGL and EGL development files first:
@@ -107,8 +108,8 @@ The keyboard defaults are below. Change them in `bmx2.ini` (see Settings).
 
 A gamepad works as the PS2 pad, with the buttons in the Xbox layout
 (A = Cross, B = Circle, X = Square, Y = Triangle; a PlayStation pad's
-buttons are the PS2's own). On Windows the setup step downloads SDL2 (about
-0.6 MB) for PlayStation, Switch Pro and other pads; without it only
+buttons are the PS2's own). On Windows the setup step downloads SDL3 (about
+1.2 MB) for PlayStation, Switch Pro and other pads; without it only
 Xbox-style pads work. A second gamepad is player 2, for Multiplayer.
 With only one gamepad, set **Player 2** to **First gamepad**: the gamepad is
 then player 2 and the keyboard player 1. **F11** or **Alt+Enter** toggles
@@ -189,8 +190,8 @@ or MIT, at your choice) and `bmx2recomp/third_party/rl_achievements` (Recomp
 Achievements: the Recomp Achievements License 1.0 in its LICENSE file, free
 for games, launchers need its author's written permission; it includes
 rcheevos and cJSON, MIT).
-On Windows the setup step downloads the official SDL2 release (SDL2.dll,
-zlib licence, with its README-SDL.txt in `tools\sdl2`) for gamepads; it is
+On Windows the setup step downloads the official SDL3 release (SDL3.dll,
+zlib licence, with its LICENSE.txt in `tools\sdl3`) for gamepads; it is
 not part of this repository.
 None of these licences grant rights to Dave Mirra Freestyle BMX 2 or its data,
 which belong to their owners.

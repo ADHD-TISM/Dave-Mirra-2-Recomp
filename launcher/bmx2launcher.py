@@ -5,7 +5,8 @@ builds the game from your own disc and starts it. RecompLauncher
 
 You need your own copy of the game (SLUS-20159, USA, version 1.00) as a
 .bin/.cue, an .iso or a .chd. On Windows the build tools (a C compiler and Python for the code
-generators) are downloaded into tools/, only with --accept-downloads; on Linux the
+generators) and SDL3 (SDL3.dll, for gamepads, copied next to the game) are downloaded into tools/, only
+with --accept-downloads; on Linux the
 system's compiler, Python 3, SDL2 and OpenGL/EGL development files are used (nothing
 but the project is downloaded). Nothing is written outside the root folder.
 
@@ -21,10 +22,10 @@ but the project is downloaded). Nothing is written outside the root folder.
 --root DIR keeps everything in DIR (RecompLauncher passes its data folder);
 without it, RECOMPLAUNCHER_DATA when RecompLauncher set it, else the folder
 this program is in. Folders under the root: tools/
-(compiler and Python, downloaded), bmx2recomp/ (the project: recompilers and
+(compiler, Python and SDL3, downloaded), bmx2recomp/ (the project: recompilers and
 runtime), work/ (files read from the disc, generated code, objects) and game/
-(the built game, bmx2.ini, the memory card and the log). Updates never touch
-game/, so settings and saves are kept. Started with no command, the game is
+(the built game, SDL3.dll on Windows, bmx2.ini, the memory card and the log). Updates
+replace only the game and SDL3.dll in game/, so settings and saves are kept. Started with no command, the game is
 started when it is built.
 """
 import errno
@@ -65,13 +66,13 @@ LLVM_SKIP = ("aarch64-w64-mingw32/", "armv7-w64-mingw32/", "i686-w64-mingw32/", 
 # Python for the code generators, used only when the launcher itself is a packaged exe.
 PY_URL = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
 PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
-# SDL2.dll for the game's gamepads on Windows (runtime/sdlpad_win.c: PlayStation, Switch and DirectInput pads
+# SDL3.dll for the game's gamepads on Windows (runtime/sdlpad_win.c: PlayStation, Switch and DirectInput pads
 # besides Xbox ones): the official SDL release (zlib licence), pinned and checked. Optional: without it the game
 # reads Xbox-style (XInput) pads only, so a failed download never stops the setup.
-SDL_NAME = "SDL2-2.32.10-win32-x64"
-SDL_URL = "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/%s.zip" % SDL_NAME
-SDL_SHA256 = "6cf9706eefd0a4a06dc764007934d428afaf029fabdd408a9e646048c91e18fb"
-SDL_DLL = "SDL2.dll"
+SDL_NAME = "SDL3-3.4.20-win32-x64"
+SDL_URL = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/%s.zip" % SDL_NAME
+SDL_SHA256 = "368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752"
+SDL_DLL = "SDL3.dll"
 
 FROZEN = bool(getattr(sys, "frozen", False))
 WIN = os.name == "nt"
@@ -140,7 +141,7 @@ class Paths:
         self.obj = os.path.join(self.work, "obj")
         self.llvm = os.path.join(self.tools, "llvm-mingw")
         self.pydir = os.path.join(self.tools, "python")
-        self.sdldir = os.path.join(self.tools, "sdl2")
+        self.sdldir = os.path.join(self.tools, "sdl3")
         self.discdir = os.path.join(self.root, "Dave Mirra 2")     # where people put their game
         self.game = os.path.join(self.root, "game")
         self.exe = os.path.join(self.game, EXE_FILE)
@@ -409,7 +410,7 @@ def _tool_current(folder, tool_file, kind, want):
         pass                    # unmarked: see below
     except (OSError, ValueError):
         return False            # a mark that cannot be read: install again
-    if UNMARKED.get(kind) != want:     # SDL2 (newer than the marks) has no unmarked version
+    if UNMARKED.get(kind) != want:     # SDL3 (newer than the marks) has no unmarked version
         return False
     try:
         _mark_tool(folder, want)
@@ -564,39 +565,57 @@ def install_toolchain(P, log):
 
 
 def sdl_current(P):
-    """The pinned SDL2.dll is in tools/sdl2 (with its version mark)."""
+    """The pinned SDL3.dll is in tools/sdl3 (with its version mark)."""
     return _tool_current(P.sdldir, os.path.join(P.sdldir, SDL_DLL), "sdl", SDL_NAME)
 
 
 def ensure_sdl(P, accept, log):
-    """Windows: SDL2.dll next to the game, for every kind of gamepad. Downloaded once into tools/sdl2 (only with
+    """Windows: SDL3.dll next to the game, for every kind of gamepad. Downloaded once into tools/sdl3 (only with
     accept), then copied into game/ when missing or different. Best effort: a failure is logged and the game keeps
     to XInput pads."""
     if not WIN:
         return
+    failed = P.sdldir + ".failed"        # a failed download is tried again only after a day, not on every start
     try:
         if not sdl_current(P):
             if not accept:
-                log("gamepads: SDL2 is not downloaded (--accept-downloads not given): Xbox-style pads only")
+                log("gamepads: SDL3 is not downloaded (--accept-downloads not given): Xbox-style pads only")
                 return
+            try:
+                if time.time() - os.path.getmtime(failed) < 86400:
+                    log("gamepads: the SDL3 download failed less than a day ago: Xbox-style pads only for now")
+                    return
+            except OSError:
+                pass
             z = os.path.join(P.dl, SDL_NAME + ".zip")
-            log("downloading SDL2 for gamepads (about 0.6 MB)")
-            fetch(SDL_URL, z, log, SDL_SHA256, "SDL2")
+            log("downloading SDL3 for gamepads (about 1.2 MB)")
+            fetch(SDL_URL, z, log, SDL_SHA256, "SDL3")
             tmp = P.sdldir + ".tmp"
             shutil.rmtree(tmp, ignore_errors=True)
-            safe_extract(z, tmp)          # SDL2.dll and README-SDL.txt (the licence notice)
+            safe_extract(z, tmp)          # SDL3.dll, LICENSE.txt (the licence notice) and README.md
             if not os.path.isfile(os.path.join(tmp, SDL_DLL)):
-                raise Fail("the SDL2 download has no %s" % SDL_DLL)
+                raise Fail("the SDL3 download has no %s" % SDL_DLL)
             _mark_tool(tmp, SDL_NAME)
             replace_dir(tmp, P.sdldir)
             os.remove(z)
+            try:
+                os.remove(failed)
+            except OSError:
+                pass
         src, dst = os.path.join(P.sdldir, SDL_DLL), os.path.join(P.game, SDL_DLL)
         if os.path.isdir(P.game) and not (os.path.isfile(dst) and sha256_file(dst) == sha256_file(src)):
             shutil.copyfile(src, dst + ".tmp")
             os.replace(dst + ".tmp", dst)
             log("gamepads: %s placed next to the game" % SDL_DLL)
     except (Fail, OSError) as e:
-        log("gamepads: SDL2 could not be set up (%s): Xbox-style pads only" % e)
+        log("gamepads: SDL3 could not be set up (%s): Xbox-style pads only" % e)
+        if not sdl_current(P):           # the download failed: wait a day before the next try
+            try:
+                os.makedirs(P.tools, exist_ok=True)
+                with open(failed, "w", encoding="utf-8") as f:
+                    f.write("%s\n" % e)
+            except OSError:
+                pass
 
 
 PROJECT_FILES = [os.path.join("tools", n) for n in ("recomp_ee.py", "recomp_iop.py", "recomp_vu.py")] + \

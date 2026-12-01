@@ -25,7 +25,7 @@
       {
         "id": "downloads",
         "label": "Download the build tools and the project's source",
-        "note": "From GitHub and python.org, kept in the game's folder: this project's source, the llvm-mingw C compiler and a small Python (about 200 MB).",
+        "note": "From GitHub and python.org, kept in the game's folder: this project's source, the llvm-mingw C compiler, a small Python and SDL3 for gamepads (SDL3.dll, put next to the game) (about 200 MB).",
         "required": true,
         "os": ["windows"],
         "args": ["--accept-downloads"]
@@ -142,7 +142,7 @@
     },
     {
       "id": "gamepad", "label": "Gamepad", "group": "Controls",
-      "help": "A gamepad as the PS2 pad (Xbox, PlayStation, Switch Pro and most others): A is Cross, B Circle, X Square, Y Triangle.",
+      "help": "A gamepad as the PS2 pad: A is Cross, B Circle, X Square, Y Triangle. Xbox pads; PlayStation, Switch Pro and others through SDL3 (not tested with those yet).",
       "choices": [
         { "label": "On", "set": { "gamepad": "1" } },
         { "label": "Keyboard only", "set": { "gamepad": "0" } }

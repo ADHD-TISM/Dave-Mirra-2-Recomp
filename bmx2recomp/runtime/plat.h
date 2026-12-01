@@ -141,7 +141,7 @@ int plat_vk_from_scancode(int sc);   /* SDL scancode -> virtual-key code, 0 if n
 #endif
 
 /* gamepads in XInput's layout (pad.c's code is written for XInput). Linux: SDL game
- * controllers (plat_sdl.c). Windows: SDL game controllers through SDL2.dll next to
+ * controllers (plat_sdl.c). Windows: SDL3 gamepads through SDL3.dll next to
  * the exe when it is there (sdlpad_win.c: PlayStation, Switch and DirectInput pads
  * too), else XInput itself. Index = the order the controllers were connected in. */
 typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } plat_xi_gamepad;
@@ -150,6 +150,6 @@ typedef struct { WORD left, right; } plat_xi_vibration;
 DWORD plat_xinput_get(DWORD idx, plat_xi_state *s);         /* 0 = a pad is there */
 DWORD plat_xinput_set(DWORD idx, plat_xi_vibration *v);
 #ifdef _WIN32
-int plat_sdlpad_open(char *why, int n);   /* 1: SDL2.dll loaded, plat_xinput_* read SDL; else why says why not */
+int plat_sdlpad_open(char *why, int n);   /* 1: SDL3.dll loaded, plat_xinput_* read SDL; else why says why not */
 void plat_sdlpad_pump(void);              /* once per vblank: SDL's events (pads connecting and going) */
 #endif

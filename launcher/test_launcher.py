@@ -1003,11 +1003,11 @@ def test_linux_release_pins_through_its_program(d):
             os.environ["BMX2_RELEASE_TAG"] = old
 
 
-def _sdl_zip(path, dll=b"MZ fake SDL2"):
+def _sdl_zip(path, dll=b"MZ fake SDL3"):
     with zipfile.ZipFile(path, "w") as z:
         if dll is not None:
-            z.writestr("SDL2.dll", dll)
-        z.writestr("README-SDL.txt", "zlib")
+            z.writestr("SDL3.dll", dll)
+        z.writestr("LICENSE.txt", "zlib")
 
 
 @windows_flow
@@ -1025,8 +1025,8 @@ def test_sdl_is_downloaded_and_placed_next_to_the_game(d):
         bl.ensure_sdl(P, True, lines.append)
         bl.ensure_sdl(P, True, lines.append)          # again: nothing downloaded, nothing copied
     check(got == [(bl.SDL_URL, bl.SDL_SHA256)], got)
-    with open(os.path.join(P.game, "SDL2.dll"), "rb") as f:
-        check(f.read() == b"MZ fake SDL2", "copied")
+    with open(os.path.join(P.game, "SDL3.dll"), "rb") as f:
+        check(f.read() == b"MZ fake SDL3", "copied")
     check(bl.sdl_current(P) and sum("placed next to the game" in l for l in lines) == 1, lines)
 
 
@@ -1040,7 +1040,7 @@ def test_sdl_is_only_downloaded_when_allowed(d):
         raise AssertionError("downloaded without --accept-downloads")
     with _Stubs(fetch=no_fetch):
         bl.ensure_sdl(P, False, lines.append)
-    check(not os.path.exists(os.path.join(P.game, "SDL2.dll")) and any("Xbox-style pads only" in l for l in lines), lines)
+    check(not os.path.exists(os.path.join(P.game, "SDL3.dll")) and any("Xbox-style pads only" in l for l in lines), lines)
 
 
 @windows_flow
@@ -1050,7 +1050,7 @@ def test_a_failed_sdl_download_does_not_stop_the_setup(d):
     lines = []
 
     def bad_fetch(url, dest, log, sha256=None, label=None):
-        raise bl.Fail("could not download SDL2: offline")
+        raise bl.Fail("could not download SDL3: offline")
 
     def empty_fetch(url, dest, log, sha256=None, label=None):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1058,8 +1058,36 @@ def test_a_failed_sdl_download_does_not_stop_the_setup(d):
     for f in (bad_fetch, empty_fetch):
         with _Stubs(fetch=f):
             bl.ensure_sdl(P, True, lines.append)       # must not raise
-    check(not os.path.exists(os.path.join(P.game, "SDL2.dll")) and not bl.sdl_current(P), lines)
-    check(sum("Xbox-style pads only" in l for l in lines) == 2, lines)
+        check(os.path.isfile(P.sdldir + ".failed"), "a failure is marked")
+        os.remove(P.sdldir + ".failed")
+    check(not os.path.exists(os.path.join(P.game, "SDL3.dll")) and not bl.sdl_current(P), lines)
+    check(sum("could not be set up" in l for l in lines) == 2, lines)
+
+
+@windows_flow
+def test_a_failed_sdl_download_waits_a_day(d):
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    tries = []
+
+    def bad_fetch(url, dest, log, sha256=None, label=None):
+        tries.append(1)
+        raise bl.Fail("offline")
+
+    def good_fetch(url, dest, log, sha256=None, label=None):
+        tries.append(2)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        _sdl_zip(dest)
+    lines = []
+    with _Stubs(fetch=bad_fetch):
+        bl.ensure_sdl(P, True, lines.append)
+        bl.ensure_sdl(P, True, lines.append)           # within a day: not tried again
+    check(tries == [1] and any("less than a day ago" in l for l in lines), (tries, lines))
+    old = os.path.getmtime(P.sdldir + ".failed") - 2 * 86400
+    os.utime(P.sdldir + ".failed", (old, old))
+    with _Stubs(fetch=good_fetch):
+        bl.ensure_sdl(P, True, lines.append)           # a day later: tried, and the mark goes
+    check(tries == [1, 2] and bl.sdl_current(P) and not os.path.exists(P.sdldir + ".failed"), (tries, lines))
 
 
 def test_sdl_is_windows_only(d):
@@ -1073,7 +1101,7 @@ def test_sdl_is_windows_only(d):
 def test_sdl_unmarked_folder_is_not_current(d):
     P = bl.Paths(d)
     os.makedirs(P.sdldir)
-    with open(os.path.join(P.sdldir, "SDL2.dll"), "wb") as f:
+    with open(os.path.join(P.sdldir, "SDL3.dll"), "wb") as f:
         f.write(b"x")
     check(not bl.sdl_current(P), "an unmarked SDL folder has no pinned version")
 
