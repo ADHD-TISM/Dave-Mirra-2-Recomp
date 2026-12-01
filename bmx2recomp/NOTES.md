@@ -1104,13 +1104,18 @@ takes 3 s (the launcher message said a minute).
 
 ## Pads in any XInput slot + pad log (2026-12-01)
 A player reported (v1.0.0, Windows) that the controller did not work with
-Gamepad on. Player 1 read only XInput slot 0 and player 2 only slot 1, so a
-pad that Windows put in a later slot (a virtual pad from Steam Input,
-DS4Windows or ViGEm, a wheel, or a pad connected earlier taking slot 0)
-read as nothing. Now pad_vsync reads all 4 slots once per vblank
-(scan_pads); player 1 takes the first slot that has a pad, player 2 the
-second (pad2 = gamepad2) or the first (gamepad1); vibration goes to each
-player's slot, slots 2-3 included. Empty slots are retried every 45 + 15 *
+Gamepad on (their setup is not known yet; the new log will show it).
+Player 1 read only XInput slot 0 and player 2 only slot 1, so a pad in a
+later slot with slot 0 empty read as nothing. Now pad_vsync reads all 4
+slots once per vblank (scan_pads). A player keeps its slot while that slot
+has a pad; a player without one takes the first slot with a pad that the
+other player does not use (player 1 first; pad2 = gamepad1: player 2
+alone). So in a 2-player game a dropped pad never hands the other player's
+pad over. A device in slot 0 (an idle wheel, a virtual copy of a pad) is
+still player 1's. Vibration goes to each player's slot, slots 2-3
+included. Paused with no pad for player 1 (pad_vsync does not run in the
+menu), pad_menu_buttons probes the first slot player 2 does not use once a
+second, as v1.0.0 did with slot 0. Empty slots are retried every 45 + 15 *
 slot frames. The log now always has: the XInput DLL loaded and the gamepad
 and pad2 settings, each slot's pad connecting or going, and which slot each
 player uses or "has no gamepad". Still XInput only on Windows: PlayStation,

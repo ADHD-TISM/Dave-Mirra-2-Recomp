@@ -69,7 +69,7 @@ static int xi_tried;
 static void xi_load(void);
 
 /* XInputGetState on an empty slot is slow (it looks for the device each call):
-   a slot that was empty is tried again only once a second */
+   a slot that was empty is tried again only about once a second (see xi_read) */
 static u16 rumble_now[4];               /* last motor values sent per XInput slot: large << 8 | small */
 #define RUMBLE_UNKNOWN 0xffff           /* not delivered: the game never makes it (small is 0/1) */
 static int xi_present[4];               /* the slot's last reads found a pad */
@@ -95,11 +95,12 @@ static int xi_read(DWORD idx, xi_state *x) {
     return 0;
 }
 
-/* the n-th XInput slot (0-based) that has a pad, or -1: player 1 takes the first pad
-   found, wherever Windows put it (a virtual pad from Steam or DS4Windows, a wheel or a
-   pad plugged in earlier can take slot 0) */
-static int nth_pad(int n) {
-    for (int s = 0; s < 4; s++) if (xi_present[s] && n-- == 0) return s;
+/* the first XInput slot that has a pad and is not `skip`, or -1. Windows does not
+   always put a pad in slot 0 (slot 0 can be empty with the pad in a later slot); a
+   device that is in slot 0 (an idle wheel, a virtual copy of a pad) is still taken
+   first. */
+static int first_pad(int skip) {
+    for (int s = 0; s < 4; s++) if (xi_present[s] && s != skip) return s;
     return -1;
 }
 
@@ -124,21 +125,27 @@ static void xi_load(void) {
         from, xi_get ? "" : ": no XInput, gamepads cannot work");
 }
 
-/* the XInput slot that is this player's pad, or -1: player 1 the first pad found,
-   player 2 the second (pad2 = gamepad2) or the first (pad2 = gamepad1) */
-static int player_slot(int port) {
-    if (!g_cfg.gamepad) return -1;
-    if (port == 0) return g_cfg.pad2 == 2 ? -1 : nth_pad(0);
-    return g_cfg.pad2 == 0 ? -1 : nth_pad(g_cfg.pad2 == 2 ? 0 : 1);
-}
+/* the XInput slot that is this player's pad, or -1 (set by scan_pads) */
+static int cur_slot[2] = { -1, -1 };
+static int player_slot(int port) { return g_cfg.gamepad ? cur_slot[port] : -1; }
 
-/* once per vblank: read every slot, then log which slot each player uses when it changes */
+/* once per vblank: read every slot, then give each player a pad. A player keeps its
+   pad while that slot has one (a second pad never takes over a pad in use); a player
+   without one takes the first free slot with a pad: player 1 first, then player 2
+   (pad2 = gamepad2), or player 2 alone (pad2 = gamepad1). Logged when it changes. */
 static xi_state xs[4]; static int xs_ok[4];
 static void scan_pads(void) {
     for (DWORD s = 0; s < 4; s++) xs_ok[s] = g_cfg.gamepad && xi_read(s, &xs[s]);
+    int want[2] = { g_cfg.gamepad && g_cfg.pad2 != 2, g_cfg.gamepad && g_cfg.pad2 != 0 };
+    for (int p = 0; p < 2; p++) {
+        if (!want[p]) cur_slot[p] = -1;
+        else if (cur_slot[p] < 0 || !xi_present[cur_slot[p]]) cur_slot[p] = -1;
+    }
+    for (int p = 0; p < 2; p++)
+        if (want[p] && cur_slot[p] < 0) cur_slot[p] = first_pad(cur_slot[!p]);
     static int was[2] = { -2, -2 };
     for (int p = 0; p < 2; p++) {
-        int s = player_slot(p);
+        int s = cur_slot[p];
         if (s == was[p]) continue;
         was[p] = s;
         if (s >= 0) LOG("pad: player %d uses the pad in XInput slot %d\n", p + 1, s);
@@ -172,7 +179,13 @@ int pad_menu_buttons(void) {
     if (!xi_tried) xi_load();
     if (!xi_get) return 0;
     int slot[2] = { -1, -1 };
-    if (g_cfg.gamepad) { slot[0] = player_slot(0); slot[1] = player_slot(1); }
+    if (g_cfg.gamepad) {
+        slot[0] = player_slot(0); slot[1] = player_slot(1);
+        /* paused with no pad for player 1 (it dropped out before the pause; pad_vsync
+           does not run while paused): probe the first slot player 2 does not use,
+           once a second, so a pad turned back on can still work the menu */
+        if (g_menu_open && slot[0] < 0 && g_cfg.pad2 != 2) slot[0] = slot[1] == 0 ? 1 : 0;
+    }
     else if (g_menu_open) slot[0] = 0;
     /* only slots pad_vsync found a pad in (it keeps the miss count); while the
        game is paused g_frame stands still, so an empty slot is tried once a
