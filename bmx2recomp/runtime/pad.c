@@ -57,14 +57,9 @@ static u32 act_buf[2];                  /* IOP address per port (slot 0), 0 = no
 static u8 act_align[2][6] = { { 0, 1, 0xff, 0xff, 0xff, 0xff }, { 0, 1, 0xff, 0xff, 0xff, 0xff } };
 
 /* ---- host input ------------------------------------------------------------ */
-#ifdef _WIN32
-typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } xi_gamepad;
-typedef struct { DWORD packet; xi_gamepad g; } xi_state;
-typedef struct { WORD left, right; } xi_vibration;     /* left = low-frequency (large) motor */
-#else
-typedef plat_xi_state xi_state;                         /* SDL game controllers in XInput's layout (plat_sdl.c) */
-typedef plat_xi_vibration xi_vibration;
-#endif
+/* XInput's layout: XInput itself, or SDL game controllers read in it (plat.h) */
+typedef plat_xi_state xi_state;
+typedef plat_xi_vibration xi_vibration;                 /* left = low-frequency (large) motor */
 static DWORD (WINAPI *xi_get)(DWORD, xi_state *);
 static DWORD (WINAPI *xi_set)(DWORD, xi_vibration *);
 static int xi_tried;
@@ -78,7 +73,7 @@ static int xi_present[4];               /* the slot's last reads found a pad */
 static void slot_seen(DWORD idx, int present) {   /* always logged: player reports need it */
     if (xi_present[idx] == present) return;
     xi_present[idx] = present;
-    LOG("pad: XInput slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
+    LOG("pad: gamepad slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
 }
 static int xi_read(DWORD idx, xi_state *x) {
     static u64 retry_at[4]; static int misses[4];
@@ -109,6 +104,13 @@ static void xi_load(void) {
     xi_tried = 1;
     const char *from = "none";
 #ifdef _WIN32
+    /* SDL2.dll next to the exe first (every kind of pad), else XInput (Xbox-style pads only) */
+    static char sdl_why[128];
+    if (plat_sdlpad_open(sdl_why, sizeof sdl_why)) {   /* also with gamepad = 0: the menu can still read a pad */
+        xi_get = (DWORD (WINAPI *)(DWORD, xi_state *))plat_xinput_get;
+        xi_set = (DWORD (WINAPI *)(DWORD, xi_vibration *))plat_xinput_set;
+        from = sdl_why;
+    } else LOG("pad: SDL not used (%s): Xbox-style (XInput) pads only\n", sdl_why);
     const char *dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
     for (int i = 0; i < 3 && !xi_get; i++) {
         HMODULE m = LoadLibraryA(dlls[i]);
@@ -137,6 +139,10 @@ static int player_slot(int port) { return g_cfg.gamepad ? cur_slot[port] : -1; }
    (pad2 = gamepad2), or player 2 alone (pad2 = gamepad1). Logged when it changes. */
 static xi_state xs[4]; static int xs_ok[4];
 static void scan_pads(void) {
+    if (!xi_tried) xi_load();
+#ifdef _WIN32
+    plat_sdlpad_pump();   /* SDL2.dll: read the pads, take connects and disconnects (no-op without it) */
+#endif
     for (DWORD s = 0; s < 4; s++) xs_ok[s] = g_cfg.gamepad && xi_read(s, &xs[s]);
     int want[2] = { g_cfg.gamepad && g_cfg.pad2 != 2, g_cfg.gamepad && g_cfg.pad2 != 0 };
     {   /* the gamepad or player 2 setting changed (in-game menu): pick both pads again,
@@ -156,7 +162,7 @@ static void scan_pads(void) {
         int s = cur_slot[p];
         if (s == was[p]) continue;
         was[p] = s;
-        if (s >= 0) LOG("pad: player %d uses the pad in XInput slot %d\n", p + 1, s);
+        if (s >= 0) LOG("pad: player %d uses the pad in gamepad slot %d\n", p + 1, s);
         else if (g_cfg.gamepad && (p == 0 ? g_cfg.pad2 != 2 : g_cfg.pad2 != 0))
             LOG("pad: player %d has no gamepad (none found%s)\n", p + 1, p == 1 && g_cfg.pad2 == 1 ? " beyond player 1's" : "");
     }
@@ -186,6 +192,9 @@ int pad_menu_buttons(void) {
     extern volatile int g_menu_open;
     if (!xi_tried) xi_load();
     if (!xi_get) return 0;
+#ifdef _WIN32
+    plat_sdlpad_pump();   /* paused: pad_vsync does not run, so the SDL pads are read here */
+#endif
     int slot[2] = { -1, -1 };
     if (g_cfg.gamepad) {
         slot[0] = player_slot(0); slot[1] = player_slot(1);

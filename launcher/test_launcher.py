@@ -553,7 +553,8 @@ def _prepare(accept, **stubs):
                 install_toolchain=lambda P, log: calls.append("toolchain"),
                 install_project=lambda P, C, log, force=False, want=None: calls.append(("project", want)),
                 generate=lambda P, C, disc, log: calls.append("generate"),
-                compile_game=lambda P, C, log, progress=None: (calls.append("compile"), progress(1, 1), log("linking")))
+                compile_game=lambda P, C, log, progress=None: (calls.append("compile"), progress(1, 1), log("linking")),
+                ensure_sdl=lambda P, accept, log: None)
     base.update(stubs)
     out, real = io.StringIO(), sys.stdout
     sys.stdout = out
@@ -1000,6 +1001,81 @@ def test_linux_release_pins_through_its_program(d):
             os.environ.pop("BMX2_RELEASE_TAG", None)
         else:
             os.environ["BMX2_RELEASE_TAG"] = old
+
+
+def _sdl_zip(path, dll=b"MZ fake SDL2"):
+    with zipfile.ZipFile(path, "w") as z:
+        if dll is not None:
+            z.writestr("SDL2.dll", dll)
+        z.writestr("README-SDL.txt", "zlib")
+
+
+@windows_flow
+def test_sdl_is_downloaded_and_placed_next_to_the_game(d):
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    got = []
+
+    def fake_fetch(url, dest, log, sha256=None, label=None):
+        got.append((url, sha256))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        _sdl_zip(dest)
+    lines = []
+    with _Stubs(fetch=fake_fetch):
+        bl.ensure_sdl(P, True, lines.append)
+        bl.ensure_sdl(P, True, lines.append)          # again: nothing downloaded, nothing copied
+    check(got == [(bl.SDL_URL, bl.SDL_SHA256)], got)
+    with open(os.path.join(P.game, "SDL2.dll"), "rb") as f:
+        check(f.read() == b"MZ fake SDL2", "copied")
+    check(bl.sdl_current(P) and sum("placed next to the game" in l for l in lines) == 1, lines)
+
+
+@windows_flow
+def test_sdl_is_only_downloaded_when_allowed(d):
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    lines = []
+
+    def no_fetch(*a, **k):
+        raise AssertionError("downloaded without --accept-downloads")
+    with _Stubs(fetch=no_fetch):
+        bl.ensure_sdl(P, False, lines.append)
+    check(not os.path.exists(os.path.join(P.game, "SDL2.dll")) and any("Xbox-style pads only" in l for l in lines), lines)
+
+
+@windows_flow
+def test_a_failed_sdl_download_does_not_stop_the_setup(d):
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    lines = []
+
+    def bad_fetch(url, dest, log, sha256=None, label=None):
+        raise bl.Fail("could not download SDL2: offline")
+
+    def empty_fetch(url, dest, log, sha256=None, label=None):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        _sdl_zip(dest, dll=None)
+    for f in (bad_fetch, empty_fetch):
+        with _Stubs(fetch=f):
+            bl.ensure_sdl(P, True, lines.append)       # must not raise
+    check(not os.path.exists(os.path.join(P.game, "SDL2.dll")) and not bl.sdl_current(P), lines)
+    check(sum("Xbox-style pads only" in l for l in lines) == 2, lines)
+
+
+def test_sdl_is_windows_only(d):
+    with linux_flow():
+        P = bl.Paths(d)
+        lines = []
+        bl.ensure_sdl(P, True, lines.append)
+    check(lines == [] and not os.path.exists(P.sdldir), lines)
+
+
+def test_sdl_unmarked_folder_is_not_current(d):
+    P = bl.Paths(d)
+    os.makedirs(P.sdldir)
+    with open(os.path.join(P.sdldir, "SDL2.dll"), "wb") as f:
+        f.write(b"x")
+    check(not bl.sdl_current(P), "an unmarked SDL folder has no pinned version")
 
 
 def main():

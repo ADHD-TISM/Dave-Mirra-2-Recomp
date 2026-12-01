@@ -18,7 +18,7 @@ built on your PC from your own disc image, in
 - The intro movies, menus, saving and loading on a memory card.
 - All 8 levels, at 60 fps.
 - Music, sound effects and movie sound.
-- Keyboard and Xbox-style gamepads.
+- Keyboard and gamepads: Xbox, PlayStation 4 and 5, Switch Pro and most others.
 - Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
@@ -105,8 +105,11 @@ The keyboard defaults are below. Change them in `bmx2.ini` (see Settings).
 | Start | Enter |
 | Select | Backspace or Right Shift |
 
-An Xbox-style gamepad works as the PS2 pad (A = Cross, B = Circle,
-X = Square, Y = Triangle). A second gamepad is player 2, for Multiplayer.
+A gamepad works as the PS2 pad, with the buttons in the Xbox layout
+(A = Cross, B = Circle, X = Square, Y = Triangle; a PlayStation pad's
+buttons are the PS2's own). On Windows the setup step downloads SDL2 (about
+0.6 MB) for PlayStation, Switch Pro and other pads; without it only
+Xbox-style pads work. A second gamepad is player 2, for Multiplayer.
 With only one gamepad, set **Player 2** to **First gamepad**: the gamepad is
 then player 2 and the keyboard player 1. **F11** or **Alt+Enter** toggles
 fullscreen. In RecompLauncher's Big Picture mode the game starts fullscreen.
@@ -186,6 +189,9 @@ or MIT, at your choice) and `bmx2recomp/third_party/rl_achievements` (Recomp
 Achievements: the Recomp Achievements License 1.0 in its LICENSE file, free
 for games, launchers need its author's written permission; it includes
 rcheevos and cJSON, MIT).
+On Windows the setup step downloads the official SDL2 release (SDL2.dll,
+zlib licence, with its README-SDL.txt in `tools\sdl2`) for gamepads; it is
+not part of this repository.
 None of these licences grant rights to Dave Mirra Freestyle BMX 2 or its data,
 which belong to their owners.
 This project is not affiliated with or endorsed by them.

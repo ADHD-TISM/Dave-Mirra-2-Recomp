@@ -1102,6 +1102,37 @@ build 13 s. VU_CHECK=1 over 6000 frames: 1,055,681 runs, 0 mismatches; turbo
 7000 frames 31.4-36.7 s vs 37.1-37.3 s before (not slower). EE translation
 takes 3 s (the launcher message said a minute).
 
+## Gamepads through SDL on Windows (2026-12-01)
+Windows now reads pads through SDL2 when SDL2.dll is next to bmx2.exe, as the
+Linux build does, so PlayStation 4/5, Switch Pro and DirectInput pads work
+without Steam Input or DS4Windows. runtime/sdlpad_win.c loads SDL2.dll at run
+time by its full path (LoadLibraryEx, never the search path), takes 18 SDL
+functions by name, checks the version is 2.x, and maps the pads to 4 slots in
+XInput's layout (plat_xinput_get/set, as plat_sdl.c on Linux), so pad.c is
+unchanged apart from xi_load (SDL first, else the XInput DLLs; the log says
+which and why) and one plat_sdlpad_pump() call per vblank and per paused menu
+frame. No SDL window and no SDL_PumpEvents (it would dispatch the game
+window's messages on the EE thread): SDL_GameControllerUpdate reads the pads
+and finds new ones, SDL_PeepEvents takes the connect and disconnect events,
+SDL_FlushEvents drops the rest. Hints: JOYSTICK_ALLOW_BACKGROUND_EVENTS = 1
+(our window is not SDL's), JOYSTICK_THREAD = 1. Rumble as on Linux.
+- The setup step (bmx2launcher.py ensure_sdl, launcher 13) downloads the
+  official SDL2-2.32.10-win32-x64.zip (608,965 bytes, SHA-256 pinned from
+  GitHub's release digest) into tools/sdl2 with its README-SDL.txt, only with
+  --accept-downloads, and copies SDL2.dll into game/ when missing or
+  different; runs after a build and on "Already built" (so an update or an
+  old install gets it). Best effort: any failure is logged and the game keeps
+  to XInput pads. Not in the release zip (no new binary for virus scanners).
+- Tested 2026-12-01 with the user's Xbox pad: "read through SDL 2.32.10",
+  menus, a ride, triggers, bumpers, vibration on a grind, the pause menu,
+  two disconnects and reconnects (one came back as "Xbox Series X
+  Controller"), Player 2 First -> Second gamepad and back. Launcher: a real
+  ensure_sdl into a scratch root downloaded, checked and placed the DLL (byte
+  for byte the official one) and did nothing the second time; 5 new tests.
+  Not tested: PlayStation, Switch and DirectInput pads (none here); the game
+  under RecompLauncher with the new launcher. Log lines now say "gamepad
+  slot" (an SDL slot or an XInput slot).
+
 ## Pads in any XInput slot + pad log (2026-12-01)
 A player reported (v1.0.0, Windows) that the controller did not work with
 Gamepad on (their setup is not known yet; the new log will show it).
