@@ -253,13 +253,13 @@ static u32 attrs(void) { return (R[PRMODECONT] & 1) ? (u32)R[PRIM] : (u32)R[PRMO
 /* GS feature use, logged at exit with --log-gs or GS_FEATURES=1 (which "not done" parts matter) */
 static int fu_on;   /* GS_FEATURES or GS logging: count features per primitive */
 static u64 fu_n, fu_date, fu_dthe, fu_noclamp, fu_ad, fu_fixhi, fu_pabe, fu_fba, fu_abe, fu_ad_d, fu_zread;
-static u64 fu_kd_hi, fu_kd_as, fu_ks_hi;   /* clamped blends whose factor can pass 1.0 (GL clamps it) */
+static u64 fu_fix_bad, fu_as_any, fu_as_vhi;   /* blend factors the GL path draws wrong (see fu_count) */
 static void fu_report(void) {
     LOG("gs: features in %llu prims: blend %llu, Ad factor %llu, FIX>0x80 %llu, Cd as A/B/D %llu, DATE %llu, dither %llu, "
         "COLCLAMP off %llu, PABE %llu, FBA %llu, local->host %llu, Z texture %llu, "
-        "dest factor >1 %llu (if As>0x80 %llu), source factor >1 %llu\n",
+        "factor not drawable: FIX or two subtracts %llu, any As %llu, vertex As>0x80 %llu (texel As: gs_gl line)\n",
         fu_n, fu_abe, fu_ad, fu_fixhi, fu_ad_d, fu_date, fu_dthe, fu_noclamp, fu_pabe, fu_fba, fu_l2h_count, fu_zread,
-        fu_kd_hi, fu_kd_as, fu_ks_hi);
+        fu_fix_bad, fu_as_any, fu_as_vhi);
 }
 static void fu_count(const gs_draw_state *st) {
     fu_n++;
@@ -278,17 +278,38 @@ static void fu_count(const gs_draw_state *st) {
         fu_ad += st->alpha_c == 1; fu_fixhi += st->alpha_c == 2 && st->alpha_fix > 0x80;
         fu_ad_d += st->alpha_a == 1 || st->alpha_b == 1 || st->alpha_d == 1;
         fu_pabe += st->pabe;
-        if (st->colclamp) {   /* factor = (sel(A) - sel(B)) * C + sel(D) per side; A/B/D 0 Cs 1 Cd 2 zero, C 0 As 1 Ad 2 FIX */
+        /* Factors the GL path cannot draw (gs_gl.c draw: abd = (as-bs, ds, ad-bd, dd), a side
+           whose (A-B) term is negative and whose D is not its own colour is drawn with a
+           subtract equation, the shader writes max(k, 0) and GL clamps the dual-source factor
+           to [0,1]). Per side k = z * f + w, with z = sel(A) - sel(B), w = sel(D), f = C / 0x80
+           (C 0 As, 1 Ad drawn as 1.0, 2 FIX). k is wrong when w = 0 and |z| f > 1, when
+           w = 1, z = 1 and f > 0 (k > 1), or when w = 1, z = -1 and f > 1 (k < 0); and when
+           both sides need a subtract (one equation only). */
+        {
             u32 A = st->alpha_a, B = st->alpha_b, C = st->alpha_c, D = st->alpha_d;
-            int fhi = C == 2 && st->alpha_fix > 0x80, fnz = !(C == 2 && st->alpha_fix == 0);
             int zd = (A == 1) - (B == 1), wd = D == 1, zs = (A == 0) - (B == 0), ws = D == 0;
-            int kd = zd == 1 && ((wd && fnz) || fhi), kda = !kd && zd == 1 && !wd && C == 0;
-            int ks = zs == 1 && ((ws && fnz) || fhi);
-            fu_kd_hi += kd; fu_kd_as += kda; fu_ks_hi += ks;
-            if ((kd || kda || ks) && want) {
-                static u8 seen2[256]; u32 k2 = A | B << 2 | C << 4 | D << 6;
-                if (!seen2[k2]++) LOG("gs: blend factor can pass 1.0: A%u B%u C%u D%u fix %02x (%s) tme %u prim %u at frame %llu\n",
-                    A, B, C, D, st->alpha_fix, kd ? "dest" : kda ? "dest if As>0x80" : "source", st->tme, st->prim, (unsigned long long)g_frame);
+            #define SIDE_BAD(z, w, f) (((w) == 0 && (z) != 0 && (f) > 128) || ((w) == 1 && (z) == 1 && (f) > 0) || \
+                                       ((w) == 1 && (z) == -1 && (f) > 128))
+            int both_neg = zs < 0 && !ws && zd < 0 && !wd;
+            int fixbad = 0, as_any = 0, as_hi = 0;
+            if (C == 2) fixbad = SIDE_BAD(zd, wd, (int)st->alpha_fix) || SIDE_BAD(zs, ws, (int)st->alpha_fix);
+            else if (C == 0) {
+                as_any = SIDE_BAD(zd, wd, 1) || SIDE_BAD(zs, ws, 1);       /* wrong for any As > 0 */
+                as_hi = !as_any && (SIDE_BAD(zd, wd, 255) || SIDE_BAD(zs, ws, 255));   /* only for As > 0x80 */
+            }
+            #undef SIDE_BAD
+            /* As: the vertex alpha when untextured or TCC 0; with TCC 1 the texel alpha (counted
+               in gs_gl.c), times the vertex alpha / 0x80 under MODULATE (TFX 0). R[RGBAQ] is the
+               kicking vertex's colour. */
+            int vert = !st->tme || !st->tcc, va = (int)((R[RGBAQ] >> 24) & 0xff);
+            int vhi = va > 0x80 && (vert || st->tfx == 0);
+            fu_fix_bad += fixbad || both_neg; fu_as_any += as_any; fu_as_vhi += as_hi && vhi;
+            if ((fixbad || both_neg || as_any || (as_hi && vhi)) && want) {
+                static u8 seen2[256 * 2]; u32 k2 = (A | B << 2 | C << 4 | D << 6) * 2 + (u32)vhi;
+                if (!seen2[k2]) { seen2[k2] = 1;
+                    LOG("gs: blend factor not drawable: A%u B%u C%u D%u fix %02x (%s) colclamp %d tme %u tcc %u tfx %u vertex a %02x prim %u at frame %llu\n",
+                        A, B, C, D, st->alpha_fix, both_neg ? "both sides subtract" : fixbad ? "FIX" : as_any ? "any As" : "As>0x80",
+                        st->colclamp, st->tme, st->tcc, st->tfx, va, st->prim, (unsigned long long)g_frame); }
             }
         }
     }

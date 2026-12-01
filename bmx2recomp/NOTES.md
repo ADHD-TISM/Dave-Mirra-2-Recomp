@@ -566,12 +566,26 @@ Files: `gs_mem.c` (swizzle), `gs.c` (front end), `gs_gl.c` (GPU back end),
   prims per level): DATE, dither, Ad factor, FIX>0x80, local->host and Z
   texture all 0; no "not supported" line. The exit line's "Cd as A/B/D"
   counts Cd in A/B/D, which is done (it was misnamed "Ad as A/B/D" before).
-  PABE and FBA (done) were 0 too. Blend factors above 1.0 on clamped draws
-  (COLCLAMP 1; COLCLAMP 0 blends go through the unclamped float merge path)
-  have their own counters since 2026-11-30: "dest factor >1" (A=Cd, B!=Cd
-  with D=Cd, or C=FIX>0x80), "if As>0x80" (A=Cd, B!=Cd, C=As, D!=Cd) and
-  "source factor >1" (the same with Cs); each new blend setup is logged
-  ("blend factor can pass 1.0"). All three were 0 in all 8 levels.
+  PABE and FBA (done) were 0 too.
+  Blend factors the GL path cannot draw (counters since 2026-11-30, review
+  of 61b4aea): per side k = (sel(A) - sel(B)) * f + sel(D). The draw sets a
+  subtract equation for a side whose (A-B) term is negative and whose D is
+  not its own colour, the shader writes max(k, 0), and GL clamps the
+  dual-source factor to [0,1] (on every path, COLCLAMP 0 too). So k is
+  wrong when D is not the side's colour and |A-B| f > 1, when D is and
+  A-B = +1 with f > 0, when D is and A-B = -1 with f > 1, and when both
+  sides need a subtract. With C = As that means As > 0x80 in the standard
+  (Cs-Cd)*As+Cd blend. gs.c counts FIX setups, setups wrong for any As, and
+  As > 0x80 from the vertex (untextured, TCC 0, or MODULATE); gs_gl.c
+  records each decoded texture's highest alpha and counts As blends on a
+  texture whose alpha passes 0x80 ("As blends from textures" exit line).
+  Result, all 8 levels: gs.c counters 0; textures: 90-226k As blends per
+  run, 1468 of them on alpha up to 0xff, all A0 B1 C0 D1 MODULATE on a
+  CT32 texture in the boot logo movies (the movie quad: texel alpha 0xff x
+  vertex 0x7f -> As 0xfd). There the GS gives Cs*1.98 - Cd*0.98 and we
+  draw Cs*1.98 (clamped) + 0: the same only where Cd is 0 under the movie
+  (not checked; the movies look right). Not checked: 40-122k As blends per
+  level that sample a render target (its alpha is not known on the CPU).
   Route: Start at frames 1000 and 1800, main menu by ~2200, code 7 from
   frame 2400 (2800 if it misses: the menu comes up later on some runs),
   3x Up, then X 4 times (Freeride, rider, bike, modifiers), Right x level
