@@ -328,7 +328,11 @@ the launcher program, so THIRD_PARTY_NOTICES is unchanged.
 - An events list: ../achievements.json (12 achievements, 190 points), hosted
   by RecompLauncher: game id "dave-mirra-2-recomp" (the catalog's), versions
   >=0.2.2. Saved in the developer hub on 2026-12-02 (passed its check), live
-  for testers only until the events are seen in real play. runtime/achievements.c fires the events from checks on
+  for testers only. User test in RecompLauncher (v1.0.2, 2026-12-02):
+  "ach: connected to RecompLauncher", then first_gap and first_trick (frame
+  2884), rookie_objective (3168) and big_run (5471) popped up in the
+  launcher; setup had put SDL3.dll in game\ and the pad read through SDL.
+  runtime/achievements.c fires the events from checks on
   game memory once per vblank (kernel.c ee_event -> ach_vsync): a 16 KB
   compare of the rider profiles, a 32-byte loop, one float; no getenv.
   rl_ach_init("ps2", main RAM reader) reads RL_SESSION once; without it the
