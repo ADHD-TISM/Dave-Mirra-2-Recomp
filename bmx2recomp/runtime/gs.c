@@ -637,11 +637,11 @@ void gs_vsync(void) {
         static int on = -1, held;
         if (on < 0) on = getenv("GS_DUMP_KEY") != 0;
         if (on) {
-            extern volatile int g_dump_presents;
-            int down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+            extern volatile int g_dump_presents; extern int g_dump_log_was;
+            int down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;   /* also when another window has focus */
             if (down && !held && !g_dump_presents) {
                 LOG("gs: F9 dump asked at frame %llu\n", (unsigned long long)g_frame);
-                g_log_gs = 2; g_dump_presents = 3;
+                g_dump_log_was = g_log_gs; g_log_gs = g_log_gs > 2 ? g_log_gs : 2; g_dump_presents = 3;
             }
             held = down;
         }

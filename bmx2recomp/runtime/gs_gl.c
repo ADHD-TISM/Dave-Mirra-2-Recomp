@@ -764,7 +764,13 @@ static u16 tc_hint[1024];
    factor (Cs-Cd)*As+Cd and the like leaves [0,1] and is clamped (see fu_count in gs.c) */
 static int fu_tex_on; static u32 tex_amax;
 static u64 n_as_texhi, n_as_tex, n_as_target, n_as_mipskip;
+/* REGION_REPEAT reach for level k: grow d's TW/TH until (MSK | FIX) >> k fits (10 bits: 1024 at most) */
+static void region_grow(gs_draw_state *d, const gs_draw_state *st, u32 k) {
+    if (st->wms == 3) { u32 m = (st->minu | st->maxu) >> k; while (d->tw < 10 && (1u << d->tw) <= m) d->tw++; }
+    if (st->wmt == 3) { u32 m = (st->minv | st->maxv) >> k; while (d->th < 10 && (1u << d->th) <= m) d->th++; }
+}
 extern volatile int g_dump_presents;
+static int g_dump_seq;
 static const char *shot_dir;
 static GLuint texture_from_memory_(const gs_draw_state *s);
 /* F9 dump: the cached texture against a fresh decode (a stale cache entry shows as texels that differ) */
@@ -772,10 +778,13 @@ static GLuint texture_from_memory(const gs_draw_state *s) {
     GLuint t = texture_from_memory_(s);
     if (g_dump_presents == 2) {
         u32 w = 1u << s->tw, h = 1u << s->th, *a = malloc((size_t)w * h * 4), *b = malloc((size_t)w * h * 4);
-        glBindTexture(GL_TEXTURE_2D, t);
-        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, a);
-        gs_decode_texture(s, b);
-        u32 diff = 0; for (u32 i = 0; i < w * h; i++) if (a[i] != b[i]) diff++;
+        u32 diff = 0;
+        if (a && b) {
+            glBindTexture(GL_TEXTURE_2D, t);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, a);
+            gs_decode_texture(s, b);
+            for (u32 i = 0; i < w * h; i++) if (a[i] != b[i]) diff++;
+        }
         if (diff) LOG("gs:   STALE texture %x/%u/%x %ux%u cbp %x: %u of %u texels differ from memory\n", s->tbp, s->tbw, s->tpsm, w, h, s->cbp, diff, w * h);
         free(a); free(b);
     }
@@ -785,13 +794,13 @@ static GLuint texture_from_memory_(const gs_draw_state *s) {
     u32 b0, b1; gs_rect_blocks(s->tpsm, s->tbp, s->tbw, 0, 0, 1u << s->tw, 1u << s->th, &b0, &b1);
     sync_for_texture(b0, b1);
     if (g_dump_presents == 2) {   /* F9 dump (gs.c GS_DUMP_KEY): every texture of the frame as decoded, once each */
-        static u32 seen[512]; static int nseen; static int round = -1; extern u64 g_frame;
-        if (round != (int)(g_frame & 0x7fffffff) / 4) { round = (int)(g_frame & 0x7fffffff) / 4; nseen = 0; }
-        u32 key = s->tbp | s->tbw << 14 | s->tpsm << 20 | s->tw << 26;
+        static u64 seen[512]; static int nseen, seq = -1;
+        if (seq != g_dump_seq) { seq = g_dump_seq; nseen = 0; }
+        u64 key = s->tbp | (u64)s->tbw << 14 | (u64)s->tpsm << 20 | (u64)s->tw << 26 | (u64)s->th << 30 | (u64)s->cbp << 34 | (u64)s->csa << 48;
         int k = 0; while (k < nseen && seen[k] != key) k++;
-        if (k == nseen && nseen < 512) {
+        u32 w = 1u << s->tw, h = 1u << s->th, *pix = k == nseen && nseen < 512 ? malloc((size_t)w * h * 4) : NULL;
+        if (pix) {
             seen[nseen++] = key;
-            u32 w = 1u << s->tw, h = 1u << s->th, *pix = malloc((size_t)w * h * 4);
             gs_decode_texture(s, pix);
             char name[600]; snprintf(name, sizeof name, "%s/tex_%04x_%u_%02x_%ux%u_c%04x.ppm", shot_dir ? shot_dir : ".", s->tbp, s->tbw, s->tpsm, w, h, s->cbp);
             FILE *f = fopen(name, "wb");
@@ -1102,12 +1111,12 @@ void gsgl_flush(void) {
         } else if (skip0) tex = dummy_tex();
         else {
             /* REGION_REPEAT (CLAMP mode 3): texel = (c & UMSK) | UFIX, which can reach past TW/TH
-               into the memory beside the texture (Woodward's small 8x8 shadow quads read their
-               shading there). Decode that far, so the shader's texelFetch never leaves the texture
-               (it read 0, pure black). tsize stays TW/TH: it only scales the coordinates. */
+               into the memory beside the texture. Decode that far, so the shader's texelFetch never
+               leaves the texture (out of range it reads 0, pure black). Not seen in the levels so
+               far (the black far carts were the unscaled mask on mip levels); kept as the GS rule.
+               tsize stays TW/TH: it only scales the coordinates. */
             gs_draw_state d = st;
-            if (st.wms == 3) { u32 m = st.minu | st.maxu; while (d.tw < 10 && (1u << d.tw) <= m) d.tw++; }
-            if (st.wmt == 3) { u32 m = st.minv | st.maxv; while (d.th < 10 && (1u << d.th) <= m) d.th++; }
+            region_grow(&d, &st, 0);
             tex = texture_from_memory(&d);
         }
         if (fu_tex_on && st.abe && st.alpha_c == 0 && st.tcc &&
@@ -1124,6 +1133,7 @@ void gsgl_flush(void) {
             gs_draw_state m = st;
             m.tbp = st.miptbp[k - 1]; m.tbw = st.miptbw[k - 1];
             m.tw = st.tw > k ? st.tw - k : 0; m.th = st.th > k ? st.th - k : 0;
+            region_grow(&m, &st, k);   /* REGION_REPEAT: the level's mask/fix (shifted by k, as in the shader) */
             miptex[k] = texture_from_memory(&m);
         }
     }
@@ -1246,13 +1256,16 @@ void gsgl_flush(void) {
     if (merge) wrap_end(t, cm, wrap, bitmask, bitmask != 0);
     t->dirty = 1; t->clean = 0;
     if (g_dump_presents == 2 && (st.fbp == 0 || st.fbp == 0x700)) {   /* F9 dump: which draw makes pure black pixels */
-        static u32 was[2]; static int round_was = -1; extern u64 g_frame;
-        if (round_was != (int)(g_frame / 8)) { round_was = (int)(g_frame / 8); was[0] = was[1] = ~0u; }
-        u32 w = t->w < 512 ? t->w : 512, h = t->hmax < 224 ? t->hmax : 224, *px = malloc((size_t)w * h * 4), blk = 0;
-        target_read(t, 0, 0, w, h, px);
-        for (u32 i = 0; i < w * h; i++) blk += (px[i] & 0xffffff) == 0;
+        static u32 was[2]; static int seq = -1;
+        if (seq != g_dump_seq) { seq = g_dump_seq; was[0] = was[1] = ~0u; }
+        /* this batch's buffer: yoff rows into the target find_target gave (FBP 0x700 can sit inside FBP 0's) */
+        u32 w = t->w < 512 ? t->w : 512, h = t->hmax > yoff ? t->hmax - yoff : 0;
+        if (h > 224) h = 224;
+        u32 *px = w && h ? malloc((size_t)w * h * 4) : NULL, blk = 0;
+        if (px) target_read(t, 0, yoff, w, h, px);
+        for (u32 i = 0; px && i < w * h; i++) blk += (px[i] & 0xffffff) == 0;
         int k = st.fbp != 0;
-        if (was[k] != ~0u && blk > was[k] + 8) {
+        if (px && was[k] != ~0u && blk > was[k] + 8) {
             LOG("gs:   BLACK +%u (now %u) in fb %x after batch %llu: tex %x/%x mxl %u skip0 %d abe %u(%u%u%u%u) fix %u clamp %u/%u merge %d\n",
                 blk - was[k], blk, st.fbp, (unsigned long long)n_batches, st.tbp, st.tpsm, mxl_use, skip0,
                 st.abe, st.alpha_a, st.alpha_b, st.alpha_c, st.alpha_d, st.alpha_fix, st.wms, st.wmt, merge);
@@ -1262,7 +1275,7 @@ void gsgl_flush(void) {
                 for (u32 i = 0; i < w * h; i++) { u8 c[3] = { (u8)px[i], (u8)(px[i] >> 8), (u8)(px[i] >> 16) }; fwrite(c, 1, 3, f); }
                 fclose(f); }
         }
-        was[k] = blk;
+        if (px) was[k] = blk;
         free(px);
     }
     ft_draw += __rdtsc() - tc0;
@@ -1397,10 +1410,12 @@ void gsgl_vram_written(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h) {
 
 /* ---- presentation ------------------------------------------------------------- */
 volatile int g_dump_presents;   /* gs.c GS_DUMP_KEY: presents left in an F9 dump (see present_rect_) */
+int g_dump_log_was;             /* gs.c: g_log_gs when F9 was pressed, restored after the dump */
+static int g_dump_seq;          /* one per dump: resets the per-dump lists */
 static int shot_every = 30; static u64 shot_frame, shot_from, shot_to = ~0ull;
 static void write_shot(const u32 *pix, u32 w, u32 h) {
     char name[512];
-    snprintf(name, sizeof name, "%s/gs_%05llu_%ux%u.ppm", shot_dir, (unsigned long long)shot_frame, w, h);
+    snprintf(name, sizeof name, "%s/gs_%05llu_%ux%u.ppm", shot_dir ? shot_dir : ".", (unsigned long long)shot_frame, w, h);
     FILE *f = fopen(name, "wb");
     if (!f) return;
     fprintf(f, "P6\n%u %u\n255\n", w, h);
@@ -1531,9 +1546,9 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     int shot = shot_dir && shot_frame % shot_every == 0 && g_frame >= shot_from && g_frame <= shot_to;
     if (g_dump_presents) {   /* gs.c GS_DUMP_KEY (F9): 3 = logging from mid-frame, 2 = a whole frame logged next, 1 = shoot it */
         int left = --g_dump_presents;
-        if (left == 2) LOG("gs: F9 dump frame start\n");
-        if (left == 1) { shot = 1; if (!shot_dir) shot_dir = "."; LOG("gs: F9 dump frame end (shot %llu)\n", (unsigned long long)shot_frame); }
-        if (left == 0) g_log_gs = 0;
+        if (left == 2) { g_dump_seq++; LOG("gs: F9 dump frame start\n"); }   /* new dump: the texture and black-pixel lists start over */
+        if (left == 1) { shot = 1; LOG("gs: F9 dump frame end (shot %llu)\n", (unsigned long long)shot_frame); }   /* write_shot: GS_SHOT, else "." */
+        if (left == 0) g_log_gs = g_dump_log_was;   /* the level from before F9 (--log-gs, LOG_GS_FROM) */
     }
     GLuint src = 0; float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
     if (fbw && w && h && w <= 2048 && h <= 2048) {

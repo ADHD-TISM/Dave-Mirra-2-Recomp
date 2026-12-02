@@ -1110,8 +1110,10 @@ UFIX) and mipmapping; the shader applied UMSK/UFIX unscaled on mip levels, so
 on a 64-texel level 1 a mask of 127 read past the level, and texelFetch out
 of range gave 0. Now the region (clamp bounds and REGION_REPEAT mask/fix) is
 shifted by the level on both axes (fetchl: u_region >> l). Also:
-- REGION_REPEAT at level 0 decodes the texture as far as UMSK|UFIX (and
-  VMSK|VFIX) reach, past TW/TH, so texelFetch stays inside it.
+- REGION_REPEAT decodes each level as far as (UMSK|UFIX) >> level (and V)
+  reach, past TW/TH, so texelFetch stays inside it (region_grow). Not seen
+  in the levels (crawl: same decodes and read-backs as before), kept as the
+  GS rule.
 - A mipmapped batch whose level 0 is not decoded (skip0: not reached, or TEX0
   TBP 0 = not uploaded, see "Mipmapping") holds the shader LOD at >= 1
   (u_mipmin), so the 1x1 black placeholder is never sampled. 216 TBP 0
@@ -1127,7 +1129,9 @@ decodes (tex_<tbp>_<tbw>_<psm>_<w>x<h>_c<cbp>.ppm, with counts), compare each
 cached texture with a fresh decode ("STALE" lines), and after each batch into
 FBP 0 or 0x700 count the pure-black pixels: a batch that adds some logs
 "BLACK +n" and saves that buffer (black_<fbp>_<batch>.ppm). The frames
-alternate FBP 0 and 0x700: match batches to the shot's buffer.
+alternate FBP 0 and 0x700: match batches to the shot's buffer. The log level
+from before F9 comes back after the dump; GetAsyncKeyState also sees F9
+when the game window has no focus.
 GS_NO_TEXCACHE=1 (debug, read once) decodes every texture each time.
 Codex (second diagnosis) excluded the stale cache, self-copy, merge, fog and
 alpha test and found the per-axis region shift. Checked by the user by hand
