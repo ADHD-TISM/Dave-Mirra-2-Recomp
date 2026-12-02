@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>   /* GS_DUMP_KEY: GetAsyncKeyState */
+#endif
 
 int g_log_gs;
 static u64 n_gif_qw, n_prims, n_xfer_px;
@@ -627,6 +630,23 @@ void gs_vsync(void) {
         if (!init) { init = 1; const char *e = getenv("LOG_GS_FROM"); if (e) { from = strtoull(e, 0, 10); lvl = getenv("LOG_GS_LEVEL") ? atoi(getenv("LOG_GS_LEVEL")) : 2; } }
         if (from && g_frame == from) { g_log_gs = lvl; LOG("gs: logging level %d from frame %llu\n", lvl, (unsigned long long)g_frame); }
     }
+#ifdef _WIN32
+    {   /* debug, GS_DUMP_KEY=1 (read once): F9 logs one whole presented frame's draws (level 2) and saves
+           its shot (GS_SHOT folder, else the current one; GS_SHOT_TARGET adds that buffer); gs_gl.c's
+           present counts the frames (the GS thread runs behind). For a spot a script cannot reach. */
+        static int on = -1, held;
+        if (on < 0) on = getenv("GS_DUMP_KEY") != 0;
+        if (on) {
+            extern volatile int g_dump_presents;
+            int down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+            if (down && !held && !g_dump_presents) {
+                LOG("gs: F9 dump asked at frame %llu\n", (unsigned long long)g_frame);
+                g_log_gs = 2; g_dump_presents = 3;
+            }
+            held = down;
+        }
+    }
+#endif
     if (g_log_gs && g_frame % 60 == 0) {
         static clock_t last; clock_t now = clock();
         double fps = last && now > last ? 60.0 * CLOCKS_PER_SEC / (double)(now - last) : 0;

@@ -1102,17 +1102,36 @@ build 13 s. VU_CHECK=1 over 6000 frames: 1,055,681 runs, 0 mismatches; turbo
 7000 frames 31.4-36.7 s vs 37.1-37.3 s before (not slower). EE translation
 takes 3 s (the launcher message said a minute).
 
-## Dark patches on far road pieces (2026-12-01)
-The user saw dark rectangles far down Woodward's outdoor road. The game
-uploads a texture's mip levels from the level of detail it picks per object
-(see "Mipmapping"), so a far object has no level 0 (TEX0 TBP 0, the frame
-buffer). Per pixel, a corner of such a piece can still compute LOD < 1
-(lodmin down to 0.65 in a Woodward crawl): those pixels read the frame
-buffer as texture. Now a mipmapped batch with TBP 0 holds LOD >= 1
-(u_mipmin; level 0 not decoded). 216 such batches in the Woodward crawl
-(of about 1 million mipmapped). The real GS would read TBP 0 there too, but
-the game expects level 1. Not seen on screen by me yet (the crawl does not
-reach the road); the user's hand test is the check.
+## Black far carts on Woodward's road (2026-12-01)
+The user saw black patches far down Woodward's outdoor road. They were the
+golf carts: far carts drew pure black (0x000000), near ones correctly. Cause:
+the carts' textures use CLAMP REGION_REPEAT (WMS/WMT 3: texel = (c & UMSK) |
+UFIX) and mipmapping; the shader applied UMSK/UFIX unscaled on mip levels, so
+on a 64-texel level 1 a mask of 127 read past the level, and texelFetch out
+of range gave 0. Now the region (clamp bounds and REGION_REPEAT mask/fix) is
+shifted by the level on both axes (fetchl: u_region >> l). Also:
+- REGION_REPEAT at level 0 decodes the texture as far as UMSK|UFIX (and
+  VMSK|VFIX) reach, past TW/TH, so texelFetch stays inside it.
+- A mipmapped batch whose level 0 is not decoded (skip0: not reached, or TEX0
+  TBP 0 = not uploaded, see "Mipmapping") holds the shader LOD at >= 1
+  (u_mipmin), so the 1x1 black placeholder is never sampled. 216 TBP 0
+  batches in a Woodward crawl. First tried as the fix (8c68f54); it was not
+  the cause of the patches.
+- Left as is: a thin black strip (3 px) under each cart, an 8x8 PSMT4 quad
+  whose texels are black in memory as well (probably the cart's shadow).
+Found with a new debug key: GS_DUMP_KEY=1 (read once; Windows) makes F9 log
+one whole presented frame at GS log level 2 (each batch with its mip line and
+a "box" line: screen box, alpha test, CLUT), save its shot (GS_SHOT, else the
+current folder; GS_SHOT_TARGET adds a buffer), dump every texture the frame
+decodes (tex_<tbp>_<tbw>_<psm>_<w>x<h>_c<cbp>.ppm, with counts), compare each
+cached texture with a fresh decode ("STALE" lines), and after each batch into
+FBP 0 or 0x700 count the pure-black pixels: a batch that adds some logs
+"BLACK +n" and saves that buffer (black_<fbp>_<batch>.ppm). The frames
+alternate FBP 0 and 0x700: match batches to the shot's buffer.
+GS_NO_TEXCACHE=1 (debug, read once) decodes every texture each time.
+Codex (second diagnosis) excluded the stale cache, self-copy, merge, fog and
+alpha test and found the per-axis region shift. Checked by the user by hand
+on Woodward (carts and road correct).
 
 ## Player 1 / Player 2 settings (2026-12-01)
 The user found Gamepad On/Off plus Player 2 First/Second gamepad confusing
