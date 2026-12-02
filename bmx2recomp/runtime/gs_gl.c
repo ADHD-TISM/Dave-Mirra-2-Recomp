@@ -802,7 +802,7 @@ static GLuint texture_from_memory_(const gs_draw_state *s) {
         if (pix) {
             seen[nseen++] = key;
             gs_decode_texture(s, pix);
-            char name[600]; snprintf(name, sizeof name, "%s/tex_%04x_%u_%02x_%ux%u_c%04x.ppm", shot_dir ? shot_dir : ".", s->tbp, s->tbw, s->tpsm, w, h, s->cbp);
+            char name[600]; snprintf(name, sizeof name, "%s/tex_%04x_%u_%02x_%ux%u_c%04x_s%02x.ppm", shot_dir ? shot_dir : ".", s->tbp, s->tbw, s->tpsm, w, h, s->cbp, s->csa);
             FILE *f = fopen(name, "wb");
             u32 amax = 0, nz = 0;
             if (f) { fprintf(f, "P6\n%u %u\n255\n", w, h);
@@ -1084,8 +1084,9 @@ void gsgl_flush(void) {
         skip0 = lodmin >= 1.0f;
         /* level 0 not uploaded (TEX0 TBP 0, the frame buffer): the game picked the level of
            detail per object, so a corner of a far road piece can still compute LOD < 1. Those
-           pixels read the frame buffer as texture (dark patches on Woodward's road): they take
-           level 1 instead (the shader's u_mipmin), the finest level the game uploaded. */
+           pixels would read the frame buffer as texture: they take level 1 instead (the shader's
+           u_mipmin), the finest level the game uploaded. A guard only: Woodward's black far carts
+           were the REGION_REPEAT mask on mip levels (NOTES "Black far carts"). */
         no0 = st.tbp == 0 && !skip0;
         if (skip0) n_mip_skip0++;
         else if (no0) { n_mip_no0++; skip0 = 1; }
@@ -1411,7 +1412,7 @@ void gsgl_vram_written(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h) {
 /* ---- presentation ------------------------------------------------------------- */
 volatile int g_dump_presents;   /* gs.c GS_DUMP_KEY: presents left in an F9 dump (see present_rect_) */
 int g_dump_log_was;             /* gs.c: g_log_gs when F9 was pressed, restored after the dump */
-static int g_dump_seq;          /* one per dump: resets the per-dump lists */
+static int dump_log_set;        /* the level the dump set (a LOG_GS_FROM switch during it is kept) */
 static int shot_every = 30; static u64 shot_frame, shot_from, shot_to = ~0ull;
 static void write_shot(const u32 *pix, u32 w, u32 h) {
     char name[512];
@@ -1546,9 +1547,9 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     int shot = shot_dir && shot_frame % shot_every == 0 && g_frame >= shot_from && g_frame <= shot_to;
     if (g_dump_presents) {   /* gs.c GS_DUMP_KEY (F9): 3 = logging from mid-frame, 2 = a whole frame logged next, 1 = shoot it */
         int left = --g_dump_presents;
-        if (left == 2) { g_dump_seq++; LOG("gs: F9 dump frame start\n"); }   /* new dump: the texture and black-pixel lists start over */
+        if (left == 2) { g_dump_seq++; dump_log_set = g_log_gs; LOG("gs: F9 dump frame start\n"); }   /* new dump: the texture and black-pixel lists start over */
         if (left == 1) { shot = 1; LOG("gs: F9 dump frame end (shot %llu)\n", (unsigned long long)shot_frame); }   /* write_shot: GS_SHOT, else "." */
-        if (left == 0) g_log_gs = g_dump_log_was;   /* the level from before F9 (--log-gs, LOG_GS_FROM) */
+        if (left == 0 && g_log_gs == dump_log_set) g_log_gs = g_dump_log_was;   /* the level from before F9 (--log-gs, LOG_GS_FROM) */
     }
     GLuint src = 0; float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
     if (fbw && w && h && w <= 2048 && h <= 2048) {

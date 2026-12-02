@@ -1125,7 +1125,7 @@ Found with a new debug key: GS_DUMP_KEY=1 (read once; Windows) makes F9 log
 one whole presented frame at GS log level 2 (each batch with its mip line and
 a "box" line: screen box, alpha test, CLUT), save its shot (GS_SHOT, else the
 current folder; GS_SHOT_TARGET adds a buffer), dump every texture the frame
-decodes (tex_<tbp>_<tbw>_<psm>_<w>x<h>_c<cbp>.ppm, with counts), compare each
+decodes (tex_<tbp>_<tbw>_<psm>_<w>x<h>_c<cbp>_s<csa>.ppm, with counts), compare each
 cached texture with a fresh decode ("STALE" lines), and after each batch into
 FBP 0 or 0x700 count the pure-black pixels: a batch that adds some logs
 "BLACK +n" and saves that buffer (black_<fbp>_<batch>.ppm). The frames
