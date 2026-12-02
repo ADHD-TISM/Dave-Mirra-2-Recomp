@@ -325,9 +325,10 @@ rcheevos and cJSON MIT), built as third_party/rl_achievements_all.c by
 build.sh and the launcher (LAUNCHER_VERSION 10: an older launcher run from
 source would not build it and fail to link). It is in bmx2.exe only, not in
 the launcher program, so THIRD_PARTY_NOTICES is unchanged.
-- An events list: ../achievements.json (12 achievements, for RecompLauncher
-  to host; "game" id and "versions" >=0.2.2 are guesses until the recomp is
-  in its catalog). runtime/achievements.c fires the events from checks on
+- An events list: ../achievements.json (12 achievements, 190 points), hosted
+  by RecompLauncher: game id "dave-mirra-2-recomp" (the catalog's), versions
+  >=0.2.2. Saved in the developer hub on 2026-12-02 (passed its check), live
+  for testers only until the events are seen in real play. runtime/achievements.c fires the events from checks on
   game memory once per vblank (kernel.c ee_event -> ach_vsync): a 16 KB
   compare of the rider profiles, a 32-byte loop, one float; no getenv.
   rl_ach_init("ps2", main RAM reader) reads RL_SESSION once; without it the
