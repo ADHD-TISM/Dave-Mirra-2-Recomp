@@ -55,8 +55,8 @@ the Windows exe below. The setup step only downloads the project's source.
 ## Install and play
 
 1. Install [RecompLauncher](https://recomplauncher.com).
-2. Find Dave Mirra Freestyle BMX 2 in its catalog and install it
-   ([its page](https://recomplauncher.com/game/dave-mirra-2-recomp)).
+2. Find [Dave Mirra Freestyle BMX 2](https://recomplauncher.com/game/dave-mirra-2-recomp)
+   in its catalog and install it.
 3. On the setup screen, pick your disc image (`.cue` with its `.bin`, `.iso`
    or `.chd`), and tick **Download the build tools and the project's source**.
 4. The setup step translates the game's code from your disc and builds it. The

@@ -25,7 +25,9 @@ the Ad factor, FIX>0x80, local->host and Z texture were counted over all 8
 levels and are not used; some blend-factor cases are inferred or not
 checked (see the GS "Not done" bullet).
 v1.0.0 is the same game and launcher (12) as v0.2.5 plus those checks.
-Open: the RecompLauncher catalog listing (submitted, waiting for approval).
+The RecompLauncher catalog lists the game (checked 2026-12-02, showing v1.0.2).
+v1.0.1 (pads in any XInput slot) and v1.0.2 (SDL3 pads on Windows, Player 1
+setting, black far carts fixed) followed; see the dated sections below.
 
 ## State (2026-11-24): v0.2.0 published, installs through RecompLauncher
 v0.2.0 (full release, Latest, tag at 2a0c8ad) replaces the launcher window
