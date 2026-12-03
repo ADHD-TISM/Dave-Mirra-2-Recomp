@@ -6,6 +6,9 @@
 !/.gitattributes
 !/LICENSE
 !/README.md
+!/docs/
+/docs/*
+!/docs/*.md
 !/recomplauncher.json
 !/achievements.json
 !/bmx2recomp/
