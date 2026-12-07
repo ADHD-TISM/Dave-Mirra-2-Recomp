@@ -1755,7 +1755,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
  * interval refresh/60 and let SwapBuffers line frames up with the scan-out
  * (pace() in kernel.c then times 60.00 Hz instead of 59.94). A refresh between
  * the multiples (75, 100, 144, 165 Hz...) swaps with interval 1: the timer
- * still paces 60.00 Hz (see pace() for why: sound) and each frame waits for
+ * still paces 60.00 Hz (one rule with the multiples, kernel.c pace()) and each frame waits for
  * the next scan-out (no tearing; a frame shows for 1-2 refreshes at 100 Hz,
  * 2-3 at 144). Under 59 Hz, a
  * hidden window, turbo, NO_VSYNC=1, or a monitor driven by another graphics
