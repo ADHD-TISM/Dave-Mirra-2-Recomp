@@ -1751,10 +1751,13 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
 /* Frame pacing by the display. With vsync off the game paced itself to the
  * PS2's 59.94 Hz while a 60 Hz monitor scans out at 60.00: the two drift, and
  * every ~16 s a frame is shown twice or skipped, plus uneven frame timing.
- * If the window's monitor runs at 60 Hz (or 120/180/240 Hz), swap with
+ * If the window's monitor runs at 60 Hz (or a multiple up to 480 Hz), swap with
  * interval refresh/60 and let SwapBuffers line frames up with the scan-out
- * (pace() in kernel.c then times 60.00 Hz instead of 59.94). Other refresh
- * rates, a hidden window, turbo, NO_VSYNC=1, or a monitor driven by another
+ * (pace() in kernel.c then times 60.00 Hz instead of 59.94). A refresh between
+ * the multiples (75, 100, 144, 165 Hz...) swaps with interval 1: the timer
+ * still paces 60.00 Hz and each frame waits for the next scan-out (no tearing;
+ * a frame shows for 1-2 refreshes at 100 Hz, 2-3 at 144). Under 59 Hz, a hidden window, turbo,
+ * NO_VSYNC=1, or a monitor driven by another
  * graphics chip than the renderer (display_on_other_chip, unless
  * vsync_two_chip = 1) keep the timer pacing with vsync off. Checked again
  * every 120 presents, so moving the window to another monitor switches mode. */
@@ -1809,12 +1812,20 @@ static void choose_vsync(void) {
     int want = 0, hz = shown ? display_hz() : 0, other = 0;
     if (shown && !g_turbo && !no_vsync && swap_interval_fn &&
         (!(other = display_on_other_chip()) || g_cfg.vsync_two_chip))
-        for (int k = 1; k <= 4; k++) if (hz >= 59 * k && hz <= 61 * k) { want = k; break; }
-    static int last_other;
-    if (want != vsync_interval || other != last_other) {
+    {
+        for (int k = 1; k <= 8; k++) if (hz >= 59 * k && hz <= 61 * k) { want = k; break; }
+        /* a refresh between the multiples (75, 100, 144, 165 Hz...): swap every refresh. The
+           timer keeps 60.00 Hz and each frame waits for the next scan-out, so it shows for 1-2
+           refreshes at 100 Hz, 2-3 at 144 (no tearing; a variable-refresh screen can show it at 60 Hz).
+           Under 59 Hz (a 50 Hz TV) waiting would slow the game: timer pacing as before. */
+        if (!want && hz > 61) want = 1;
+    }
+    static int last_other, last_hz;
+    if (want != vsync_interval || other != last_other || (want && hz != last_hz)) {
         if (want != vsync_interval) swap_interval_fn(want);
-        vsync_interval = want; last_other = other;
-        LOG("gs: %s (display %d Hz%s)\n", want ? "frames paced by vsync" : "vsync off, timer pacing", hz,
+        vsync_interval = want; last_other = other; last_hz = hz;
+        LOG("gs: %s (display %d Hz%s)\n", !want ? "vsync off, timer pacing" : hz >= 59 * want && hz <= 61 * want ? "frames paced by vsync"
+            : "vsync on, each frame held to the next refresh", hz,
             !other ? "" : g_cfg.vsync_two_chip ? ", driven by another graphics chip; vsync_two_chip = 1"
                                                : ", driven by another graphics chip");
     }

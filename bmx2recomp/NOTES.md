@@ -731,6 +731,15 @@ frames 125 -> 40. No audio underruns in the level either way.
   unless `vsync_two_chip = 1` (see "Two-chip laptops"). Audio: the waveOut
   thread skips 1 frame in 256 while more than ~64 ms is queued (exit line
   "frames dropped for drift").
+- High refresh (2026-12-07): a monitor between the 60 Hz multiples (75, 100,
+  144, 165 Hz...) used to turn vsync off (tearing, drift). It now swaps with
+  interval 1: the timer still paces 60.00 Hz, each frame waits for the next
+  scan-out (1-2 refreshes at 100 Hz, 2-3 at 144). Multiples now go to 8x
+  (480 Hz). Under 59 Hz the timer paces with vsync off, as before. Log:
+  "vsync on, each frame held to the next refresh". The user checked 240 Hz
+  and 100 Hz (switched while playing): smooth, no tearing. One freeze in the
+  intro at 240 Hz was not seen again in 4 runs (other game tests were using
+  the GPU at the time).
 - Graphics thread (runtime/gsthread.c): VIF1, VU1, the GS front end and all
   GL run on a worker. The EE copies VIF1 DMA data and GIF path 3 data into a
   64 MB ring; a scan-only VIF1 (vif.c unit 2) on the EE follows the stream for
