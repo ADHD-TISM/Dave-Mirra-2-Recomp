@@ -1123,9 +1123,10 @@ half of a screen-aligned rectangle whose corners sharing x share u and
 corners sharing y share v) gets in vertex attribute 4 (a second buffer, same
 vertex index, given new storage whenever the vertex ring wraps) the texel
 range its 1x pixel centres sample: half a screen pixel in from each edge, in
-texels (half a texel for a 1:1 sprite, less for a magnified one, none for a
-textured point or a sprite stretched from one texel), and the shader clamps
-the sample to it. Exact at level 0 (a mipmapped 2D sprite's levels 1+ use
+texels (half a texel for a 1:1 sprite, less for a magnified one, more for a
+minified one, none for a textured point), and the shader clamps the sample
+to it. A sprite under one screen pixel wide or tall would invert the range:
+that axis is held at its middle texel. Exact at level 0 (a mipmapped 2D sprite's levels 1+ use
 the same level-0 range). 3D models are not sprite-shaped (the rider has a
 constant Q but fails the shape test) and stay as they were; 1x is
 byte-identical. Woodward route at 2x: the menu seams and the sky's top row

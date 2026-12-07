@@ -935,7 +935,7 @@ static GLint vbo_put(const gs_vertex *v, u32 n) {
  * left as they were.
  * Returns 1 if attribute 4 is on. */
 static float uvr[MAXV][4];
-static u64 n_edge_tris, n_edge_axis_off;
+static u64 n_edge_tris, n_edge_axis_subtexel;
 /* attribute 4 off, with the constant "no range" (x > z; the shader tests v_uvr.x <= v_uvr.z).
    The current value is undefined after a draw with the array enabled, so it is set again each time. */
 static void uvr_off(void) { glDisableVertexAttribArray(4); glVertexAttrib4f(4, 1, 1, 0, 0); }
@@ -967,7 +967,7 @@ static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
                unwrapped texel range, so the repeat inside the sprite stays and only the filter's reach
                past its first and last texel goes, as at 1x */
             /* The range is the texels 1x pixel centres reach: half a screen pixel in from each edge,
-               in texels (half a texel for a 1:1 sprite, less for a magnified one, none for a textured
+               in texels (half a texel for a 1:1 sprite, less for a magnified one, more for a minified one, none for a textured
                point or a sprite stretched from one texel column or row, which keep their one texel). */
             if (ok && sx && sy) {
                 float xmn = vb[i].x, xmx = vb[i].x, ymn = vb[i].y, ymx = vb[i].y;
@@ -976,9 +976,13 @@ static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
                     if (vb[i + k].y < ymn) ymn = vb[i + k].y; if (vb[i + k].y > ymx) ymx = vb[i + k].y;
                 }
                 float iu = xmx > xmn ? 0.5f * (mxu - mnu) / (xmx - xmn) : 0, iv = ymx > ymn ? 0.5f * (mxv - mnv) / (ymx - ymn) : 0;
-                if (mxu - mnu < 1.0f) n_edge_axis_off++;   /* under one texel: a point or a stretched texel */
-                if (mxv - mnv < 1.0f) n_edge_axis_off++;
+                if (mxu - mnu < 1.0f) n_edge_axis_subtexel++;   /* ranges under one texel: points, sub-texel stretches */
+                if (mxv - mnv < 1.0f) n_edge_axis_subtexel++;
                 r[0] = mnu + iu; r[1] = mnv + iv; r[2] = mxu - iu; r[3] = mxv - iv;
+                /* under one screen pixel wide or tall (a box opening from zero height) the inset passes the
+                   middle: hold that axis at its middle texel (GLSL clamp with min > max is undefined) */
+                if (r[0] > r[2]) r[0] = r[2] = 0.5f * (mnu + mxu);
+                if (r[1] > r[3]) r[1] = r[3] = 0.5f * (mnv + mxv);
                 any = 1; n_edge_tris++;
             }
         }
@@ -1840,7 +1844,7 @@ void gsgl_stats(void) {
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
         (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
     LOG("gs: %llu flat batches sampled inside their sprites' texels (above 1x): %llu triangles, %llu axes under one texel\n",
-        (unsigned long long)n_edge_batches, (unsigned long long)n_edge_tris, (unsigned long long)n_edge_axis_off);
+        (unsigned long long)n_edge_batches, (unsigned long long)n_edge_tris, (unsigned long long)n_edge_axis_subtexel);
     if (fu_tex_on > 0) LOG("gs: As blends from textures: %llu, texel alpha > 0x80 in %llu, sampling a render target %llu, mip levels only %llu (both not checked; mip levels 1+ never checked)\n",
         (unsigned long long)n_as_tex, (unsigned long long)n_as_texhi, (unsigned long long)n_as_target, (unsigned long long)n_as_mipskip);
     if (n_presents) LOG("gs: %llu presents, %llu gaps over 20 ms (%llu after frame 6600, longest %.1f ms there)\n",
