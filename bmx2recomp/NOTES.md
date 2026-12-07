@@ -735,15 +735,19 @@ frames 125 -> 40. No audio underruns in the level either way.
 - High refresh (2026-12-07): a monitor between the 60 Hz multiples (75, 100,
   144, 165 Hz...) used to turn vsync off (tearing, drift). It now swaps with
   interval 1 and each frame waits for the next scan-out (1-2 refreshes at
-  100 Hz, 2-3 at 144). Nothing locks to the refresh there, so the timer
-  keeps the PS2's 59.94 Hz (gsgl_vsync_locked() = 0; only a locked multiple
-  paces 60.00), and sound needs no drift drops. Multiples now go to 8x
+  100 Hz, 2-3 at 144). The timer paces 60.00 Hz there too (one rule with
+  the multiples). Tried 59.94, which looks the same: scripted Woodward rides
+  at 100 Hz gave 16 and 17 sound underruns at 59.94 (V-Sync on and off),
+  10 at 60.00, and 0 drift drops in all three. The underruns sit at load
+  stalls (frames 140, 326, 388, 1062, 3986; 60-140 ms each in these runs,
+  against 35 ms at most in the 120 Hz ride of 2026-12-02, which had none):
+  the stalls cause them, the pace only shifts the count. Multiples now go to 8x
   (480 Hz). Under 59 Hz the timer paces with vsync off, as before. With
   gs_thread = 0 the EE itself waits in the swap (up to one refresh a frame);
   the frame stats subtract that wait. Log:
   "vsync on, each frame held to the next refresh". The user checked 240 Hz
-  and 100 Hz (switched while playing): smooth, no tearing; that 100 Hz check
-  ran before the 59.94 Hz change (60.00 pacing then). One freeze in the
+  and 100 Hz (switched while playing) at 60.00 pacing, and 100 Hz again at
+  59.94: smooth, no tearing either way. One freeze in the
   intro at 240 Hz was not seen again in 4 runs (other game tests were using
   the GPU at the time).
 - Graphics thread (runtime/gsthread.c): VIF1, VU1, the GS front end and all

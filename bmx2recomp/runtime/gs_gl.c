@@ -133,7 +133,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 /* ---- window --------------------------------------------------------------- */
 static int shown, S = 2;
 static BOOL (WINAPI *swap_interval_fn)(int);
-static int vsync_interval, vsync_locked, frames_since_check;
+static int vsync_interval, frames_since_check;
 static double swap_wait_ms;
 static u64 n_presents, n_present_gaps, n_present_gaps_late; static double present_gap_max;
 static void choose_vsync(void);
@@ -1754,10 +1754,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
  * If the window's monitor runs at 60 Hz (or a multiple up to 480 Hz), swap with
  * interval refresh/60 and let SwapBuffers line frames up with the scan-out
  * (pace() in kernel.c then times 60.00 Hz instead of 59.94). A refresh between
- * the multiples (75, 100, 144, 165 Hz...) swaps with interval 1: nothing locks
- * to the refresh, so the timer keeps 59.94 Hz (gsgl_vsync_locked = 0) and each
- * frame waits for the next scan-out (no tearing; a frame shows for 1-2
- * refreshes at 100 Hz, 2-3 at 144). Under 59 Hz, a
+ * the multiples (75, 100, 144, 165 Hz...) swaps with interval 1: the timer
+ * still paces 60.00 Hz (see pace() for why: sound) and each frame waits for
+ * the next scan-out (no tearing; a frame shows for 1-2 refreshes at 100 Hz,
+ * 2-3 at 144). Under 59 Hz, a
  * hidden window, turbo, NO_VSYNC=1, or a monitor driven by another graphics
  * chip than the renderer (display_on_other_chip, unless vsync_two_chip = 1)
  * keep the timer pacing with vsync off. Checked again every 120 presents, so
@@ -1817,10 +1817,10 @@ static void choose_vsync(void) {
         for (int k = 1; k <= 8; k++) if (hz >= 59 * k && hz <= 61 * k) { want = k; break; }
         /* a refresh between the multiples (75, 100, 144, 165 Hz...): swap every refresh, and
            each frame waits for the next scan-out, so it shows for 1-2 refreshes at 100 Hz, 2-3
-           at 144 (no tearing; a variable-refresh screen can show it at 60 Hz). Nothing locks to
-           the refresh there, so the timer keeps the PS2's 59.94 Hz (gsgl_vsync_locked = 0):
-           sound mixes at the device's rate, no drift drops. Under 59 Hz (a 50 Hz TV) waiting
-           would slow the game: timer pacing as before. */
+           at 144 (no tearing; a variable-refresh screen can show it at 60 Hz). The timer
+           paces 60.00 Hz as at the multiples (kernel.c pace(): the sound surplus rides out
+           load stalls). Under 59 Hz (a 50 Hz TV) waiting would slow the game: timer pacing
+           as before. */
         if (!want && hz > 61) want = 1;
     }
     static int last_other, last_hz;
@@ -1833,10 +1833,8 @@ static void choose_vsync(void) {
             !other ? "" : g_cfg.vsync_two_chip ? ", driven by another graphics chip; vsync_two_chip = 1"
                                                : ", driven by another graphics chip");
     }
-    vsync_locked = locked;
 }
-int gsgl_vsync_paced(void) { return vsync_interval > 0; }   /* swaps wait for the display (kernel.c frame stats) */
-int gsgl_vsync_locked(void) { return vsync_locked; }        /* the refresh is a multiple of 60: kernel.c paces 60.00 Hz */
+int gsgl_vsync_paced(void) { return vsync_interval > 0; }   /* kernel.c: pace 60.00 Hz, and the frame stats leave out swap waits */
 /* the graphics thread (gsthread.c) takes the context over from the EE thread */
 #ifdef _WIN32
 void gsgl_unbind_context(void) { wglMakeCurrent(NULL, NULL); }
