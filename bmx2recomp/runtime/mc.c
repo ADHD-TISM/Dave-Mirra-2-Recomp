@@ -50,9 +50,9 @@ static void stage_path(int k, char *out, size_t n) { snprintf(out, n, MC_ROOT PA
 static int mc_close(int k) {
     FILE *f = fds[k]; fds[k] = 0;
     char final[2048]; memcpy(final, fd_final[k], sizeof final); fd_final[k][0] = 0;
-    if (!final[0]) return fclose(f) == 0 ? OK : DENIED;
+    int ok = fflush(f) == 0 && !ferror(f);   /* ferror: an earlier Write or Flush failed */
+    if (!final[0]) { ok = fclose(f) == 0 && ok; return ok ? OK : DENIED; }
     char tmp[64]; stage_path(k, tmp, sizeof tmp);
-    int ok = fflush(f) == 0 && !ferror(f);
 #ifdef _WIN32
     if (ok) ok = FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))) != 0;
     ok = fclose(f) == 0 && ok;
@@ -308,7 +308,7 @@ void mc_rpc(u32 fn, u8 *b) {
             put += fwrite(tmp, 1, body, fds[k]); free(tmp);
         }
         r = (int)put; break; }
-    case 10: { u32 k = rd(b, 0); if (k < 32 && fds[k]) fflush(fds[k]); r = 0; break; }   /* Flush */
+    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && fflush(fds[k]) ? DENIED : 0; break; }   /* Flush */
     case 12: {                                                                 /* ChDir(port, slot, new, old*) */
         int port = (int)rd(b, 0) & 1; const char *p = (const char *)b + 20;
         if (rd(b, 16)) { const char *c = cwd[port]; u32 i = 0; for (; c[i] && i < 1023; i++) mw8(MC_CURDIR_BUF + i, (u8)c[i]); mw8(MC_CURDIR_BUF + i, 0); }

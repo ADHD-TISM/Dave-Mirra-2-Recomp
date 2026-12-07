@@ -1939,15 +1939,21 @@ int gsgl_init(int show_window, int scale) {
     wc.lpszClassName = "bmx2recomp"; wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.style = CS_OWNDC;
     wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));   /* runtime/bmx2.rc; NULL in a build without it */
     RegisterClassA(&wc);
-    RECT r = { 0, 0, g_cfg.window_w ? g_cfg.window_w : 1280, g_cfg.window_h ? g_cfg.window_h : (g_cfg.widescreen ? 720 : 960) };
+    int cw = g_cfg.window_w ? g_cfg.window_w : 1280, ch = g_cfg.window_h ? g_cfg.window_h : (g_cfg.widescreen ? 720 : 960);
+    RECT r = { 0, 0, cw, ch };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    int ww = r.right - r.left, wh = r.bottom - r.top, x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+    int fw = (r.right - r.left) - cw, fh = (r.bottom - r.top) - ch;   /* the frame: borders and title bar */
+    int ww = cw + fw, wh = ch + fh, x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     EnumDisplayMonitors(NULL, NULL, mon_cb, 0);
     if (!mon_found && prim_found) { mon_rect = prim_rect; mon_found = 1; memcpy(mon_name, prim_name, sizeof mon_name); }
-    if (mon_found) {   /* fit the whole window, frame included, into the work area; keep its shape */
+    if (mon_found) {   /* fit the whole window, frame included, into the work area; the picture keeps its shape */
         int mw = mon_rect.right - mon_rect.left, mh = mon_rect.bottom - mon_rect.top;
-        if (wh > mh) { ww = ww * mh / wh; wh = mh; }
-        if (ww > mw) { wh = wh * mw / ww; ww = mw; }
+        int aw = mw - fw, ah = mh - fh;   /* room for the client area */
+        if (aw > 0 && ah > 0) {
+            if (ch > ah) { cw = cw * ah / ch; ch = ah; }
+            if (cw > aw) { ch = ch * aw / cw; cw = aw; }
+            ww = cw + fw; wh = ch + fh;
+        }
         x = mon_rect.left + (mw - ww) / 2; y = mon_rect.top + (mh - wh) / 2;
     }
     wnd = CreateWindowA("bmx2recomp", "Dave Mirra Freestyle BMX 2", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
