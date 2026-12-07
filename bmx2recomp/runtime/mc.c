@@ -43,13 +43,18 @@ static u8 fd_is_save[32];   /* the fd is BMX2SAVE.DAT: reading it tells achievem
  * lists it) and replaces the old file at Close, only once every byte is on
  * disk. A full disk then fails that save and keeps the previous one. */
 static char fd_final[32][2048];   /* "" = not staged */
+/* SetFileInfo times for a staged target: the replace at Close would drop them
+ * from the old file, so they are kept here and set on the new file after it */
+static u8 fd_times[32][16], fd_tflags[32];   /* 16 date bytes; flags 1 created, 2 modified */
 
 static void stage_path(int k, char *out, size_t n) { snprintf(out, n, MC_ROOT PATH_SEP "stage%d.tmp", k); }
+static void set_times(const char *hp, const u8 *dt, int create, int modify);
 
 /* close fd k; a staged file replaces its target. 0, or DENIED when the data did not reach the disk */
 static int mc_close(int k) {
     FILE *f = fds[k]; fds[k] = 0;
     char final[2048]; memcpy(final, fd_final[k], sizeof final); fd_final[k][0] = 0;
+    int tf = fd_tflags[k]; fd_tflags[k] = 0;
     int ok = fflush(f) == 0 && !ferror(f);   /* ferror: an earlier Write or Flush failed */
     if (!final[0]) { ok = fclose(f) == 0 && ok; return ok ? OK : DENIED; }
     char tmp[64]; stage_path(k, tmp, sizeof tmp);
@@ -63,6 +68,7 @@ static int mc_close(int k) {
     if (ok) ok = rename(tmp, final) == 0;
 #endif
     if (!ok) { remove(tmp); LOG("mc: could not write %s (disk full?): the old file is kept\n", final); }
+    else if (tf) set_times(final, fd_times[k], tf & 1, tf & 2);
     return ok ? OK : DENIED;
 }
 static char cwd[2][1024] = { "/", "/" };
@@ -196,10 +202,10 @@ static int free_clusters(int port) {
 }
 
 /* a 64-byte table entry's date (8 bytes: 0, sec, min, hour, day, month, year16) -> FILETIME */
+/* dt: the entry's 16 date bytes (created, then modified), copied out of EE memory */
 #ifndef _WIN32
 /* Linux: no creation time to set; the modified time from the local date (as put_dt writes) */
-static int get_dt(u32 a, time_t *t) {
-    u8 d[8]; for (int i = 0; i < 8; i++) d[i] = mr8(a + i);
+static int get_dt(const u8 *d, time_t *t) {
     u16 y; memcpy(&y, d + 6, 2);
     if (!y || !d[5] || !d[4]) return 0;
     struct tm tm = { 0 };
@@ -208,23 +214,22 @@ static int get_dt(u32 a, time_t *t) {
     *t = mktime(&tm);
     return *t != (time_t)-1;
 }
-static void set_times(const char *hp, u32 info, int create, int modify) {
+static void set_times(const char *hp, const u8 *dt, int create, int modify) {
     (void)create; time_t m;
-    if (!modify || !get_dt(info + 8, &m)) return;
+    if (!modify || !get_dt(dt + 8, &m)) return;
     struct timeval tv[2] = { { m, 0 }, { m, 0 } };
     utimes(hp, tv);
 }
 #else
-static int get_dt(u32 a, FILETIME *ft) {
-    u8 d[8]; for (int i = 0; i < 8; i++) d[i] = mr8(a + i);
+static int get_dt(const u8 *d, FILETIME *ft) {
     SYSTEMTIME t = { 0 }; u16 y; memcpy(&y, d + 6, 2);
     t.wYear = y; t.wMonth = d[5]; t.wDay = d[4]; t.wHour = d[3]; t.wMinute = d[2]; t.wSecond = d[1];
     if (!t.wYear || !t.wMonth || !t.wDay) return 0;
     FILETIME local; if (!SystemTimeToFileTime(&t, &local)) return 0;
     return LocalFileTimeToFileTime(&local, ft);   /* put_dt writes local time */
 }
-static void set_times(const char *hp, u32 info, int create, int modify) {
-    FILETIME c, m; int hc = create && get_dt(info, &c), hm = modify && get_dt(info + 8, &m);
+static void set_times(const char *hp, const u8 *dt, int create, int modify) {
+    FILETIME c, m; int hc = create && get_dt(dt, &c), hm = modify && get_dt(dt + 8, &m);
     if (!hc && !hm) return;
     HANDLE h = CreateFileA(hp, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -256,6 +261,7 @@ static int mc_open(int port, const char *path, u32 mode) {
     if (!f) return exists ? DENIED : NOENTRY;
     fds[k] = f;
     snprintf(fd_final[k], sizeof fd_final[k], "%s", stage ? hp : "");
+    fd_tflags[k] = 0;
     fd_is_save[k] = (mode & 3) == 1 && strstr(path, "BMX2SAVE.DAT") != NULL;   /* opened to read only */
     return k;
 }
@@ -308,7 +314,7 @@ void mc_rpc(u32 fn, u8 *b) {
             put += fwrite(tmp, 1, body, fds[k]); free(tmp);
         }
         r = (int)put; break; }
-    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && fflush(fds[k]) ? DENIED : 0; break; }   /* Flush */
+    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && (fflush(fds[k]) || ferror(fds[k])) ? DENIED : 0; break; }   /* Flush; ferror: an earlier Write failed, as Close reports */
     case 12: {                                                                 /* ChDir(port, slot, new, old*) */
         int port = (int)rd(b, 0) & 1; const char *p = (const char *)b + 20;
         if (rd(b, 16)) { const char *c = cwd[port]; u32 i = 0; for (; c[i] && i < 1023; i++) mw8(MC_CURDIR_BUF + i, (u8)c[i]); mw8(MC_CURDIR_BUF + i, 0); }
@@ -321,7 +327,21 @@ void mc_rpc(u32 fn, u8 *b) {
     case 13: r = (rd(b, 0) & 1) ? NOENTRY : get_dir(0, (const char *)b + 20, (int)rd(b, 12), rd(b, 16)); break;   /* GetDir */
     case 14: {   /* SetFileInfo: flags 1 created, 2 modified (host file times), 4 attributes (not kept), 0x10 name */
         int port = (int)rd(b, 0) & 1; u32 flags = rd(b, 8), info = rd(b, 16);
-        if ((flags & 3) && info) { char hp[2048]; host_path(port, (const char *)b + 20, hp, sizeof hp); set_times(hp, info, flags & 1, flags & 2); }
+        if ((flags & 3) && info) {
+            char hp[2048]; host_path(port, (const char *)b + 20, hp, sizeof hp);
+            u8 dt[16]; for (int i = 0; i < 16; i++) dt[i] = mr8(info + (u32)i);
+#ifdef _WIN32
+#define SAME_PATH(a, b) (!_stricmp(a, b))   /* NTFS ignores case */
+#else
+#define SAME_PATH(a, b) (!strcmp(a, b))
+#endif
+            int k; for (k = 0; k < 32 && !(fds[k] && fd_final[k][0] && SAME_PATH(fd_final[k], hp)); k++) {}
+            if (k < 32) {                                                      /* staged: set at Close, on the new file */
+                if (flags & 1) memcpy(fd_times[k], dt, 8);
+                if (flags & 2) memcpy(fd_times[k] + 8, dt + 8, 8);
+                fd_tflags[k] |= (u8)(flags & 3);
+            } else set_times(hp, dt, flags & 1, flags & 2);
+        }
         if (flags & 0x10 && info) {
             char nn[33]; for (int i = 0; i < 32; i++) nn[i] = (char)mr8(info + 32 + i); nn[32] = 0;
             if (!nn[0] || strpbrk(nn, "/\\:") || !strcmp(nn, ".") || !strcmp(nn, "..")) { r = NOENTRY; break; }   /* the new name must stay a plain file name */

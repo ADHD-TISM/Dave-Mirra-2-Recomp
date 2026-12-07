@@ -871,10 +871,13 @@ directory/file is a host one. Slot 2 is empty (GetInfo -10).
   file and Close returns -5. This game never uses 0x400: Save Game over an
   existing save opens BMX2SAVE.DAT with mode 2 (in place, same 24704 bytes).
   Checked with a scratch harness (mode 0x402 then Close) and a scripted
-  overwrite save ("SAVE COMPLETE"). Limits while a staged file is open:
-  a Delete or rename of the target is undone at Close, another open handle
-  on it makes the replace fail, and GetDir shows the old size.
-- Not done: SetFileInfo only renames; free space is a fixed 7000 clusters;
+  overwrite save ("SAVE COMPLETE"). While a staged file is open: a Delete
+  or rename of the target is undone at Close, another open handle on it
+  makes the replace fail, GetDir shows the old size, and SetFileInfo times
+  for the target are kept and set on the new file after the replace.
+- Flush and Close return -5 on any fd after a failed Write (ferror).
+- Not done: SetFileInfo sets times and renames, but attributes (flag 4) are
+  not kept; free space is a fixed 7000 clusters;
   no PS1 cards, no real .ps2 card image (a folder, not an 8 MB file).
 
 ## Coverage crawls (2026-11-20)
