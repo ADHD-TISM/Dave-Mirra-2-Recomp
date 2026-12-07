@@ -740,7 +740,8 @@ frames 125 -> 40. No audio underruns in the level either way.
   at 100 Hz gave 16 and 17 sound underruns at 59.94 (V-Sync on and off),
   10 at 60.00, and 0 drift drops in all three. The underruns sit at load
   stalls (frames 140, 326, 388, 1062, 3986; 60-140 ms each in these runs,
-  against 35 ms at most in the 120 Hz ride of 2026-12-02, which had none):
+  against 35 ms at most in a real-time Woodward ride on the 120 Hz Dell on
+  2026-12-02, v1.0.2 checks: 9204 frames, 0 underruns):
   the stalls cause them, the pace only shifts the count. Multiples now go to 8x
   (480 Hz). Under 59 Hz the timer paces with vsync off, as before. With
   gs_thread = 0 the EE itself waits in the swap (up to one refresh a frame);
