@@ -870,17 +870,28 @@ directory/file is a host one. Slot 2 is empty (GetInfo -10).
   Close only after flush + FlushFileBuffers/fsync; a failure keeps the old
   file and Close returns -5. This game never uses 0x400: Save Game over an
   existing save opens BMX2SAVE.DAT with mode 2 (in place, same 24704 bytes).
-  Checked with a scratch harness (mode 0x402 then Close) and a scripted
-  overwrite save ("SAVE COMPLETE"). While a staged file is open: a Delete
-  or rename of the target is undone at Close, another open handle on it
-  makes the replace fail on Windows (except a second staged rewrite: the
-  last Close wins), and GetDir shows the old size.
+  Checked by tools/test_mc.c and a scripted overwrite save ("SAVE
+  COMPLETE"). While a staged file is open: a Delete or rename of the target
+  is undone at Close, another open handle on it makes the replace fail on
+  Windows, and GetDir shows the old size (a Flush after a Write stamps the
+  old file's modified time, as mcman would the file).
+- A second open for writing of a file already open for writing returns -5,
+  as mcman refuses it. A read-only open beside it is allowed. The game opens
+  one file at a time (--log-mc: fd 0, then Close). Differences from mcman,
+  none used by the game: the check is by host path, not directory entry;
+  mode 0 counts as writable here (opened r+b) and 0x201 does not; a fd never
+  closed blocks writers until exit (a PS2 card change clears handles).
 - SetFileInfo times (flags 1/2) are set at once, and set again after Close
-  on every fd open for writing on that file (in place or staged), as mcman
+  on the fd open for writing on that file (in place or staged), as mcman
   does (ps2sdk mcman, behaviour only): the created time always; the
   modified time only if that fd wrote nothing since its last Flush, else the
   Close or Flush time (mcman stamps a written file at Flush and Close). A
   failed staged replace leaves the new times on the old file.
+- tools/test_mc.c checks rewrites, file times, Flush/Close errors and the
+  second-writer refusal (17 checks on Windows, 15 on Linux: no created
+  time there). Build line in its header. Run it from an empty folder, not
+  the game folder: it makes its own memcard folder there (it refuses to
+  start if one exists).
 - Flush and Close return -5 on any fd after a stream error (ferror: a failed
   Write or Read).
 - Not done: SetFileInfo attributes (flag 4) are not kept; no PS1 cards, no

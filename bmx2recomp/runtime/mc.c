@@ -277,6 +277,8 @@ static int mc_open(int port, const char *path, u32 mode) {
     if (exists && (st.st_mode & _S_IFDIR)) return DENIED;
     const char *m;
     if (!exists && !(mode & 0x200)) return NOENTRY;
+    if ((mode & 3) != 1)                          /* mcman refuses a second writable open of a file */
+        for (int j = 0; j < 32; j++) if (fds[j] && fd_path[j][0] && SAME_PATH(fd_path[j], hp)) return DENIED;
     if ((mode & 3) == 1) m = "rb";
     else if (mode & 0x400 || !exists) m = (mode & 3) == 3 ? "w+b" : "wb";
     else m = "r+b";
@@ -341,8 +343,10 @@ void mc_rpc(u32 fn, u8 *b) {
         }
         r = (int)put; break; }
     case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && (fflush(fds[k]) || ferror(fds[k])) ? DENIED : 0;   /* Flush; ferror: an earlier stream error, as Close reports */
-        if (k < 32 && fds[k]) {                                                /* mcman stamps a written file at Flush too */
-            if (fd_written[k] && (fd_tflags[k] & 2)) now_dt(fd_times[k] + 8);
+        if (r == 0 && k < 32 && fds[k] && fd_written[k] && fd_path[k][0]) {   /* mcman stamps a written file at a Flush that worked */
+            u8 now[16]; now_dt(now + 8);
+            if (fd_tflags[k] & 2) memcpy(fd_times[k] + 8, now + 8, 8);
+            set_times(fd_path[k], now, 0, 1);                                  /* staged: the old file stands for it until Close */
             fd_written[k] = 0;
         }
         break; }
@@ -362,7 +366,7 @@ void mc_rpc(u32 fn, u8 *b) {
             char hp[2048]; host_path(port, (const char *)b + 20, hp, sizeof hp);
             u8 dt[16]; for (int i = 0; i < 16; i++) dt[i] = mr8(info + (u32)i);
             set_times(hp, dt, flags & 1, flags & 2);
-            for (int k = 0; k < 32; k++) {                                     /* every fd open for writing on it: set again after its Close */
+            for (int k = 0; k < 32; k++) {                                     /* the fd open for writing on it (at most 1): set again after its Close */
                 if (!fds[k] || !fd_path[k][0] || !SAME_PATH(fd_path[k], hp)) continue;
                 if (flags & 1) memcpy(fd_times[k], dt, 8);
                 if (flags & 2) memcpy(fd_times[k] + 8, dt + 8, 8);
