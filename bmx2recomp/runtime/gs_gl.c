@@ -1818,8 +1818,8 @@ static void choose_vsync(void) {
         /* a refresh between the multiples (75, 100, 144, 165 Hz...): swap every refresh, and
            each frame waits for the next scan-out, so it shows for 1-2 refreshes at 100 Hz, 2-3
            at 144 (no tearing; a variable-refresh screen can show it at 60 Hz). The timer
-           paces 60.00 Hz as at the multiples (kernel.c pace(): the sound surplus rides out
-           load stalls). Under 59 Hz (a 50 Hz TV) waiting would slow the game: timer pacing
+           paces 60.00 Hz as at the multiples (kernel.c pace(): the sound surplus is a small
+           cushion for load stalls). Under 59 Hz (a 50 Hz TV) waiting would slow the game: timer pacing
            as before. */
         if (!want && hz > 61) want = 1;
     }
