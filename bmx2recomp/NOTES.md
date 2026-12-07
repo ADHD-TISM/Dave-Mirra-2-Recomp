@@ -1120,12 +1120,19 @@ texels and the filter mixes in the next texel, which for a REPEAT texture is
 the opposite edge (or, for a tiled sprite, the texel after its last one).
 Fix (gs_gl.c sprite_edges): above 1x, each sprite-shaped triangle (flat Q,
 half of a screen-aligned rectangle whose corners sharing x share u and
-corners sharing y share v) gets its texel range in vertex attribute 4 (a
-second buffer, same vertex index), and the shader clamps the sample to half
-a texel inside it. 3D models are not sprite-shaped (the rider has a constant
-Q but fails the shape test) and stay as they were; 1x is byte-identical.
-Woodward route at 2x: the menu seams and the sky's top row are gone, level
-frames otherwise unchanged; about 75,000 batches per route take the path.
+corners sharing y share v) gets in vertex attribute 4 (a second buffer, same
+vertex index, given new storage whenever the vertex ring wraps) the texel
+range its 1x pixel centres sample: half a screen pixel in from each edge, in
+texels (half a texel for a 1:1 sprite, less for a magnified one, none for a
+textured point or a sprite stretched from one texel), and the shader clamps
+the sample to it. Exact at level 0 (a mipmapped 2D sprite's levels 1+ use
+the same level-0 range). 3D models are not sprite-shaped (the rider has a
+constant Q but fails the shape test) and stay as they were; 1x is
+byte-identical. Woodward route at 2x: the menu seams and the sky's top row
+are gone, level frames otherwise unchanged; about 75,000 batches (870,000
+triangles, 64,000 axes under one texel) per route take the path. A first
+version used a fixed half-texel inset, which moved points and one-texel
+stretches onto the next texel (review).
 The player also said the game ran at 60 fps on the PS2: it did, and so does
 the recomp (the "High FPS" catalog tag may read as more than that).
 

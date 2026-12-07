@@ -417,7 +417,7 @@ static const char *fs_src =
     "    vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;\n"
     /* above 1x, a flat sprite's edge pixels fall between texels: keep the sample inside its own texels
        (at 1x they land on texel centres and the filter never reaches the wrapped neighbour) */
-    "    if (v_uvr.x <= v_uvr.z) uv = clamp(uv, v_uvr.xy + 0.5, max(v_uvr.zw - 0.5, v_uvr.xy + 0.5));\n"
+    "    if (v_uvr.x <= v_uvr.z) uv = clamp(uv, v_uvr.xy, v_uvr.zw);\n"
     "    vec4 t;\n"
     "    float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;\n"
     "    if (u_mxl > 0) lod = max(lod, u_mipmin);\n"
@@ -913,10 +913,11 @@ static void U4f(GLint l, float a, float b, float c, float d) { if (uchg(l, fb(a)
  * instead of a glBufferData per batch. Returns the first vertex index. */
 #define VBO_BYTES (16u << 20)
 static u32 vbo_off = VBO_BYTES;   /* first put allocates */
+static int ring_wrapped = 1;      /* vbo got new storage: sprite_edges orphans uvr_vbo on its next upload */
 static GLint vbo_put(const gs_vertex *v, u32 n) {
     u32 bytes = n * (u32)sizeof(gs_vertex);
     if (bytes > VBO_BYTES) bytes = VBO_BYTES / sizeof(gs_vertex) * sizeof(gs_vertex);
-    if (vbo_off + bytes > VBO_BYTES) { glBufferData(GL_ARRAY_BUFFER, VBO_BYTES, NULL, GL_STREAM_DRAW); vbo_off = 0; }
+    if (vbo_off + bytes > VBO_BYTES) { glBufferData(GL_ARRAY_BUFFER, VBO_BYTES, NULL, GL_STREAM_DRAW); vbo_off = 0; ring_wrapped = 1; }
     glBufferSubData(GL_ARRAY_BUFFER, vbo_off, bytes, v);
     GLint first = (GLint)(vbo_off / sizeof(gs_vertex));
     vbo_off += bytes;
@@ -928,10 +929,16 @@ static GLint vbo_put(const gs_vertex *v, u32 n) {
  * opposite side of the texture, which drew thin lines where menu and HUD sprites meet.
  * At 1x those pixels land on texel centres (the game offsets its sprites by half a pixel).
  * For each sprite-shaped triangle (flat, screen-aligned, texture aligned), attribute 4
- * carries its texel range and the shader keeps the sample half a texel inside it.
- * Other triangles and 1x are left as they were.
+ * carries the texel range its 1x pixel centres sample (half a pixel in from each edge),
+ * and the shader keeps the sample inside it. Exact at level 0; a mipmapped 2D sprite's
+ * level 1+ samples are clamped by the same level-0 range. Other triangles and 1x are
+ * left as they were.
  * Returns 1 if attribute 4 is on. */
 static float uvr[MAXV][4];
+static u64 n_edge_tris, n_edge_axis_off;
+/* attribute 4 off, with the constant "no range" (x > z; the shader tests v_uvr.x <= v_uvr.z).
+   The current value is undefined after a draw with the array enabled, so it is set again each time. */
+static void uvr_off(void) { glDisableVertexAttribArray(4); glVertexAttrib4f(4, 1, 1, 0, 0); }
 static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
     if (S <= 1 || !st->tme || st->prim == 1 || n < 3) return 0;
     if (!st->fst && !(vb[0].q == vb[1].q && vb[1].q == vb[2].q)) return 0;   /* a 3D batch: no per-triangle work */
@@ -959,16 +966,30 @@ static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
             /* tiled sprites too (a menu box repeats its texture 8.6 times): the clamp works on the
                unwrapped texel range, so the repeat inside the sprite stays and only the filter's reach
                past its first and last texel goes, as at 1x */
+            /* The range is the texels 1x pixel centres reach: half a screen pixel in from each edge,
+               in texels (half a texel for a 1:1 sprite, less for a magnified one, none for a textured
+               point or a sprite stretched from one texel column or row, which keep their one texel). */
             if (ok && sx && sy) {
-                r[0] = mnu; r[1] = mnv; r[2] = mxu; r[3] = mxv; any = 1;
+                float xmn = vb[i].x, xmx = vb[i].x, ymn = vb[i].y, ymx = vb[i].y;
+                for (int k = 1; k < 3; k++) {
+                    if (vb[i + k].x < xmn) xmn = vb[i + k].x; if (vb[i + k].x > xmx) xmx = vb[i + k].x;
+                    if (vb[i + k].y < ymn) ymn = vb[i + k].y; if (vb[i + k].y > ymx) ymx = vb[i + k].y;
+                }
+                float iu = xmx > xmn ? 0.5f * (mxu - mnu) / (xmx - xmn) : 0, iv = ymx > ymn ? 0.5f * (mxv - mnv) / (ymx - ymn) : 0;
+                if (mxu - mnu < 1.0f) n_edge_axis_off++;   /* under one texel: a point or a stretched texel */
+                if (mxv - mnv < 1.0f) n_edge_axis_off++;
+                r[0] = mnu + iu; r[1] = mnv + iv; r[2] = mxu - iu; r[3] = mxv - iv;
+                any = 1; n_edge_tris++;
             }
         }
         for (int k = 0; k < 3; k++) memcpy(uvr[i + k], r, sizeof r);
     }
     if (!any) return 0;
     glBindBuffer(GL_ARRAY_BUFFER, uvr_vbo);
-    if (first == 0)   /* the vertex ring started over: orphan this one too */
+    if (ring_wrapped) {   /* the vertex ring got new storage since the last upload here: so does this one */
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(VBO_BYTES / sizeof(gs_vertex)) * 16, NULL, GL_STREAM_DRAW);
+        ring_wrapped = 0;
+    }
     glBufferSubData(GL_ARRAY_BUFFER, (ptrdiff_t)first * 16, (GLsizeiptr)n * 16, uvr);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glEnableVertexAttribArray(4);
@@ -1317,7 +1338,7 @@ void gsgl_flush(void) {
         }
         glDrawArrays(mode, first, n);
     }
-    if (edges) { glDisableVertexAttribArray(4); glVertexAttrib4f(4, 1, 1, 0, 0); }
+    if (edges) uvr_off();
     if (merge) wrap_end(t, cm, wrap, bitmask, bitmask != 0);
     t->dirty = 1; t->clean = 0;
     if (g_dump_presents == 2 && (st.fbp == 0 || st.fbp == 0x700)) {   /* F9 dump: which draw makes pure black pixels */
@@ -1818,7 +1839,8 @@ void gsgl_stats(void) {
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
         (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
-    LOG("gs: %llu flat batches sampled inside their sprites' texels (above 1x)\n", (unsigned long long)n_edge_batches);
+    LOG("gs: %llu flat batches sampled inside their sprites' texels (above 1x): %llu triangles, %llu axes under one texel\n",
+        (unsigned long long)n_edge_batches, (unsigned long long)n_edge_tris, (unsigned long long)n_edge_axis_off);
     if (fu_tex_on > 0) LOG("gs: As blends from textures: %llu, texel alpha > 0x80 in %llu, sampling a render target %llu, mip levels only %llu (both not checked; mip levels 1+ never checked)\n",
         (unsigned long long)n_as_tex, (unsigned long long)n_as_texhi, (unsigned long long)n_as_target, (unsigned long long)n_as_mipskip);
     if (n_presents) LOG("gs: %llu presents, %llu gaps over 20 ms (%llu after frame 6600, longest %.1f ms there)\n",
@@ -1960,8 +1982,7 @@ int gsgl_init(int show_window, int scale) {
     glBindBuffer(GL_ARRAY_BUFFER, uvr_vbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(VBO_BYTES / sizeof(gs_vertex)) * 16, NULL, GL_STREAM_DRAW);
     glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 16, (void *)0);
-    glDisableVertexAttribArray(4);
-    glVertexAttrib4f(4, 1, 1, 0, 0);
+    uvr_off();
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     if (shown) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); swap_now(); }
     gsgl_pump();
