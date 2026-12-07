@@ -725,9 +725,9 @@ main thread. Measured (real time, window on the 60 Hz Dell, route to frame
 frames 125 -> 40. No audio underruns in the level either way.
 - Vsync (gs_gl.c choose_vsync): at a 60 Hz monitor or a multiple (see "High
   refresh" below for the rates in between) the swap interval is refresh/60
-  and the timer paces 60.00 Hz instead of 59.94 (the
-  swap alone does not hold the rate: in a window the compositor followed the
-  120 Hz primary). Off: `vsync = 0` in bmx2.ini or NO_VSYNC=1, and when
+  and the timer paces 60.00 Hz instead of 59.94 (the swap alone does not
+  hold the rate: in a window the compositor followed the 120 Hz primary).
+  Off: `vsync = 0` in bmx2.ini or NO_VSYNC=1, and when
   the window's monitor is driven by another graphics chip than the renderer
   unless `vsync_two_chip = 1` (see "Two-chip laptops"). Audio: the waveOut
   thread skips 1 frame in 256 while more than ~64 ms is queued (exit line
@@ -742,7 +742,8 @@ frames 125 -> 40. No audio underruns in the level either way.
   gs_thread = 0 the EE itself waits in the swap (up to one refresh a frame);
   the frame stats subtract that wait. Log:
   "vsync on, each frame held to the next refresh". The user checked 240 Hz
-  and 100 Hz (switched while playing): smooth, no tearing. One freeze in the
+  and 100 Hz (switched while playing): smooth, no tearing; that 100 Hz check
+  ran before the 59.94 Hz change (60.00 pacing then). One freeze in the
   intro at 240 Hz was not seen again in 4 runs (other game tests were using
   the GPU at the time).
 - Graphics thread (runtime/gsthread.c): VIF1, VU1, the GS front end and all

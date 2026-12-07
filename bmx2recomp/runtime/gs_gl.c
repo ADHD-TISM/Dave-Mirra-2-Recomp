@@ -1754,9 +1754,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
  * If the window's monitor runs at 60 Hz (or a multiple up to 480 Hz), swap with
  * interval refresh/60 and let SwapBuffers line frames up with the scan-out
  * (pace() in kernel.c then times 60.00 Hz instead of 59.94). A refresh between
- * the multiples (75, 100, 144, 165 Hz...) swaps with interval 1: the timer
- * still paces 60.00 Hz and each frame waits for the next scan-out (no tearing;
- * a frame shows for 1-2 refreshes at 100 Hz, 2-3 at 144). Under 59 Hz, a
+ * the multiples (75, 100, 144, 165 Hz...) swaps with interval 1: nothing locks
+ * to the refresh, so the timer keeps 59.94 Hz (gsgl_vsync_locked = 0) and each
+ * frame waits for the next scan-out (no tearing; a frame shows for 1-2
+ * refreshes at 100 Hz, 2-3 at 144). Under 59 Hz, a
  * hidden window, turbo, NO_VSYNC=1, or a monitor driven by another graphics
  * chip than the renderer (display_on_other_chip, unless vsync_two_chip = 1)
  * keep the timer pacing with vsync off. Checked again every 120 presents, so
