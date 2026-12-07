@@ -190,12 +190,14 @@ static void pace(void) {
     if (g_turbo) { done = now; return; }
     static int period;
     if (!period) { period = 1; timeBeginPeriod(1); }   /* else Sleep() rounds to ~15.6 ms and frames run late */
-    /* 59.94 Hz like the PS2, or 60.00 with vsync on (any display over 59 Hz,
-     * gs_gl.c choose_vsync): the swap
-     * alone does not hold the rate (in a window, the compositor followed the
-     * 120 Hz primary monitor), so the timer keeps the cadence and vsync only
-     * lines presentation up with the scan-out. */
-    double target = vs ? (double)perf_freq.QuadPart / 60.0 : (double)perf_freq.QuadPart * 1001.0 / 60000.0;
+    /* 59.94 Hz like the PS2, or 60.00 with vsync on a display at a multiple of
+     * 60 Hz (gs_gl.c choose_vsync, gsgl_vsync_locked), so frames line up with
+     * the scan-out. Between the multiples (100, 144 Hz) nothing locks, so 59.94
+     * stays. The swap alone does not hold the rate (in a window, the compositor
+     * followed the 120 Hz primary monitor), so the timer keeps the cadence and
+     * vsync only lines presentation up with the scan-out. */
+    extern int gsgl_vsync_locked(void);
+    double target = gsgl_vsync_locked() ? (double)perf_freq.QuadPart / 60.0 : (double)perf_freq.QuadPart * 1001.0 / 60000.0;
     double el = (double)(now.QuadPart - perf_last.QuadPart);
     DWORD slept = 0;
     if (el < target) {

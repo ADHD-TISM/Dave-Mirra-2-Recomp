@@ -133,7 +133,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 /* ---- window --------------------------------------------------------------- */
 static int shown, S = 2;
 static BOOL (WINAPI *swap_interval_fn)(int);
-static int vsync_interval, frames_since_check;
+static int vsync_interval, vsync_locked, frames_since_check;
 static double swap_wait_ms;
 static u64 n_presents, n_present_gaps, n_present_gaps_late; static double present_gap_max;
 static void choose_vsync(void);
@@ -1814,23 +1814,28 @@ static void choose_vsync(void) {
         (!(other = display_on_other_chip()) || g_cfg.vsync_two_chip))
     {
         for (int k = 1; k <= 8; k++) if (hz >= 59 * k && hz <= 61 * k) { want = k; break; }
-        /* a refresh between the multiples (75, 100, 144, 165 Hz...): swap every refresh. The
-           timer keeps 60.00 Hz and each frame waits for the next scan-out, so it shows for 1-2
-           refreshes at 100 Hz, 2-3 at 144 (no tearing; a variable-refresh screen can show it at 60 Hz).
-           Under 59 Hz (a 50 Hz TV) waiting would slow the game: timer pacing as before. */
+        /* a refresh between the multiples (75, 100, 144, 165 Hz...): swap every refresh, and
+           each frame waits for the next scan-out, so it shows for 1-2 refreshes at 100 Hz, 2-3
+           at 144 (no tearing; a variable-refresh screen can show it at 60 Hz). Nothing locks to
+           the refresh there, so the timer keeps the PS2's 59.94 Hz (gsgl_vsync_locked = 0):
+           sound mixes at the device's rate, no drift drops. Under 59 Hz (a 50 Hz TV) waiting
+           would slow the game: timer pacing as before. */
         if (!want && hz > 61) want = 1;
     }
     static int last_other, last_hz;
+    int locked = want && hz >= 59 * want && hz <= 61 * want;
     if (want != vsync_interval || other != last_other || (want && hz != last_hz)) {
         if (want != vsync_interval) swap_interval_fn(want);
         vsync_interval = want; last_other = other; last_hz = hz;
-        LOG("gs: %s (display %d Hz%s)\n", !want ? "vsync off, timer pacing" : hz >= 59 * want && hz <= 61 * want ? "frames paced by vsync"
+        LOG("gs: %s (display %d Hz%s)\n", !want ? "vsync off, timer pacing" : locked ? "frames paced by vsync"
             : "vsync on, each frame held to the next refresh", hz,
             !other ? "" : g_cfg.vsync_two_chip ? ", driven by another graphics chip; vsync_two_chip = 1"
                                                : ", driven by another graphics chip");
     }
+    vsync_locked = locked;
 }
-int gsgl_vsync_paced(void) { return vsync_interval > 0; }
+int gsgl_vsync_paced(void) { return vsync_interval > 0; }   /* swaps wait for the display (kernel.c frame stats) */
+int gsgl_vsync_locked(void) { return vsync_locked; }        /* the refresh is a multiple of 60: kernel.c paces 60.00 Hz */
 /* the graphics thread (gsthread.c) takes the context over from the EE thread */
 #ifdef _WIN32
 void gsgl_unbind_context(void) { wglMakeCurrent(NULL, NULL); }

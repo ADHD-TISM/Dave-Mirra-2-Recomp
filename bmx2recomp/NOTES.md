@@ -724,8 +724,8 @@ main thread. Measured (real time, window on the 60 Hz Dell, route to frame
 20 ms after frame 6600 (frames shown twice): 447 before, 26 now. EE slow
 frames 125 -> 40. No audio underruns in the level either way.
 - Vsync (gs_gl.c choose_vsync): at a 60 Hz monitor or a multiple (see "High
-  refresh" below for the rates in between) the swap
-  interval is refresh/60 and the timer paces 60.00 Hz instead of 59.94 (the
+  refresh" below for the rates in between) the swap interval is refresh/60
+  and the timer paces 60.00 Hz instead of 59.94 (the
   swap alone does not hold the rate: in a window the compositor followed the
   120 Hz primary). Off: `vsync = 0` in bmx2.ini or NO_VSYNC=1, and when
   the window's monitor is driven by another graphics chip than the renderer
@@ -734,9 +734,13 @@ frames 125 -> 40. No audio underruns in the level either way.
   "frames dropped for drift").
 - High refresh (2026-12-07): a monitor between the 60 Hz multiples (75, 100,
   144, 165 Hz...) used to turn vsync off (tearing, drift). It now swaps with
-  interval 1: the timer still paces 60.00 Hz, each frame waits for the next
-  scan-out (1-2 refreshes at 100 Hz, 2-3 at 144). Multiples now go to 8x
-  (480 Hz). Under 59 Hz the timer paces with vsync off, as before. Log:
+  interval 1 and each frame waits for the next scan-out (1-2 refreshes at
+  100 Hz, 2-3 at 144). Nothing locks to the refresh there, so the timer
+  keeps the PS2's 59.94 Hz (gsgl_vsync_locked() = 0; only a locked multiple
+  paces 60.00), and sound needs no drift drops. Multiples now go to 8x
+  (480 Hz). Under 59 Hz the timer paces with vsync off, as before. With
+  gs_thread = 0 the EE itself waits in the swap (up to one refresh a frame);
+  the frame stats subtract that wait. Log:
   "vsync on, each frame held to the next refresh". The user checked 240 Hz
   and 100 Hz (switched while playing): smooth, no tearing. One freeze in the
   intro at 240 Hz was not seen again in 4 runs (other game tests were using

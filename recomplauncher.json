@@ -109,7 +109,7 @@
     },
     {
       "id": "vsync", "label": "V-Sync", "group": "Picture",
-      "help": "Shows frames in step with your screen's refresh (60 Hz or more, 100, 144, 240...): smoother, no tearing. The game itself runs at 60 fps, as on the PS2.",
+      "help": "Shows frames in step with your screen's refresh (60 Hz or more: 60, 100, 144, 240...): smoother, no tearing. The game itself runs at 60 fps, as on the PS2.",
       "choices": [
         { "label": "On", "set": { "vsync": "1" } },
         { "label": "Off", "set": { "vsync": "0" } }
