@@ -736,13 +736,15 @@ frames 125 -> 40. No audio underruns in the level either way.
   144, 165 Hz...) used to turn vsync off (tearing, drift). It now swaps with
   interval 1 and each frame waits for the next scan-out (1-2 refreshes at
   100 Hz, 2-3 at 144). The timer paces 60.00 Hz there too (one rule with
-  the multiples). Tried 59.94, which looks the same: scripted Woodward rides
-  at 100 Hz gave 16 and 17 sound underruns at 59.94 (V-Sync on and off),
-  10 at 60.00, and 0 drift drops in all three. The underruns sit at load
-  stalls (frames 140, 326, 388, 1062, 3986; 60-140 ms each in these runs,
-  against 35 ms at most in a real-time Woodward ride on the 120 Hz Dell on
-  2026-12-02, v1.0.2 checks: 9204 frames, 0 underruns):
-  the stalls cause them, the pace only shifts the count. Multiples now go to 8x
+  the multiples; 59.94 looks the same and was tried, 3034e95, then reverted).
+  Measurement trap: rides started from PowerShell (Start-Process with
+  -RedirectStandardError) showed 60-170 ms stalls at loads (frames 141, 389,
+  1063, 3986) and 10-31 sound underruns, whatever the pace or build (v1.0.2
+  too). A profile put 227 of 271 samples in ZwWriteFile: with that capture
+  each log line costs ~6 ms, and the IOP prints ~30 "ALLOC" lines at the
+  level load. Started from bash (`> run.log 2>&1`) or as the launcher does
+  (Popen to a file): worst frame 18 ms, 0 underruns, 0 drift drops at 100 Hz.
+  Players are not affected; time runs from bash. Multiples now go to 8x
   (480 Hz). Under 59 Hz the timer paces with vsync off, as before. With
   gs_thread = 0 the EE itself waits in the swap (up to one refresh a frame);
   the frame stats subtract that wait. Log:

@@ -367,7 +367,7 @@ static DWORD WINAPI audio_thread(void *p) {
                 if (g_frame > 120 && !g_menu_open) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
             } else {
                 /* With vsync on the game runs at 60.00 Hz instead of 59.94, so it
-                 * mixes 48048 frames a second for a 48000 device (a small cushion for load stalls, see kernel.c pace()).
+                 * mixes 48048 frames a second for a 48000 device.
                  * While more than ~64 ms is waiting, skip 1 frame in 256 (inaudible). */
                 u32 r0 = rd, src = 0, drop = avail > 3 * WBUF;
                 for (u32 i = 0; i < n; i++, src++) {
