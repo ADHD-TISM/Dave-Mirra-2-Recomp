@@ -42,10 +42,18 @@ static u8 fd_is_save[32];   /* the fd is BMX2SAVE.DAT: reading it tells achievem
  * file beside the card folder (memcard\stageN.tmp, outside mc0: GetDir never
  * lists it) and replaces the old file at Close, only once every byte is on
  * disk. A full disk then fails that save and keeps the previous one. */
-static char fd_final[32][2048];   /* "" = not staged */
-/* SetFileInfo times for a staged target: the replace at Close would drop them
- * from the old file, so they are kept here and set on the new file after it */
+static char fd_path[32][2048];    /* host path of a writable fd; "" = opened to read only */
+static u8 fd_staged[32];          /* fd_path is replaced by memcard\stageN.tmp at Close */
+/* SetFileInfo times for a file open for writing: the last buffered write at
+ * Close (or the replace of a staged file) would overwrite them, so they are
+ * kept here and set on the file after Close */
 static u8 fd_times[32][16], fd_tflags[32];   /* 16 date bytes; flags 1 created, 2 modified */
+
+#ifdef _WIN32
+#define SAME_PATH(x, y) (!_stricmp(x, y))   /* NTFS ignores case */
+#else
+#define SAME_PATH(x, y) (!strcmp(x, y))
+#endif
 
 static void stage_path(int k, char *out, size_t n) { snprintf(out, n, MC_ROOT PATH_SEP "stage%d.tmp", k); }
 static void set_times(const char *hp, const u8 *dt, int create, int modify);
@@ -53,10 +61,15 @@ static void set_times(const char *hp, const u8 *dt, int create, int modify);
 /* close fd k; a staged file replaces its target. 0, or DENIED when the data did not reach the disk */
 static int mc_close(int k) {
     FILE *f = fds[k]; fds[k] = 0;
-    char final[2048]; memcpy(final, fd_final[k], sizeof final); fd_final[k][0] = 0;
+    char final[2048]; memcpy(final, fd_path[k], sizeof final); fd_path[k][0] = 0;
+    int staged = fd_staged[k]; fd_staged[k] = 0;
     int tf = fd_tflags[k]; fd_tflags[k] = 0;
-    int ok = fflush(f) == 0 && !ferror(f);   /* ferror: an earlier Write or Flush failed */
-    if (!final[0]) { ok = fclose(f) == 0 && ok; return ok ? OK : DENIED; }
+    int ok = fflush(f) == 0 && !ferror(f);   /* ferror: an earlier stream error (Write, Read or Flush) */
+    if (!staged) {
+        ok = fclose(f) == 0 && ok;
+        if (ok && tf && final[0]) set_times(final, fd_times[k], tf & 1, tf & 2);
+        return ok ? OK : DENIED;
+    }
     char tmp[64]; stage_path(k, tmp, sizeof tmp);
 #ifdef _WIN32
     if (ok) ok = FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))) != 0;
@@ -260,8 +273,8 @@ static int mc_open(int port, const char *path, u32 mode) {
     FILE *f = fopen(stage ? tmp : hp, m);
     if (!f) return exists ? DENIED : NOENTRY;
     fds[k] = f;
-    snprintf(fd_final[k], sizeof fd_final[k], "%s", stage ? hp : "");
-    fd_tflags[k] = 0;
+    snprintf(fd_path[k], sizeof fd_path[k], "%s", (mode & 3) != 1 ? hp : "");
+    fd_staged[k] = (u8)stage; fd_tflags[k] = 0;
     fd_is_save[k] = (mode & 3) == 1 && strstr(path, "BMX2SAVE.DAT") != NULL;   /* opened to read only */
     return k;
 }
@@ -314,7 +327,7 @@ void mc_rpc(u32 fn, u8 *b) {
             put += fwrite(tmp, 1, body, fds[k]); free(tmp);
         }
         r = (int)put; break; }
-    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && (fflush(fds[k]) || ferror(fds[k])) ? DENIED : 0; break; }   /* Flush; ferror: an earlier Write failed, as Close reports */
+    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && (fflush(fds[k]) || ferror(fds[k])) ? DENIED : 0; break; }   /* Flush; ferror: an earlier stream error, as Close reports */
     case 12: {                                                                 /* ChDir(port, slot, new, old*) */
         int port = (int)rd(b, 0) & 1; const char *p = (const char *)b + 20;
         if (rd(b, 16)) { const char *c = cwd[port]; u32 i = 0; for (; c[i] && i < 1023; i++) mw8(MC_CURDIR_BUF + i, (u8)c[i]); mw8(MC_CURDIR_BUF + i, 0); }
@@ -330,17 +343,13 @@ void mc_rpc(u32 fn, u8 *b) {
         if ((flags & 3) && info) {
             char hp[2048]; host_path(port, (const char *)b + 20, hp, sizeof hp);
             u8 dt[16]; for (int i = 0; i < 16; i++) dt[i] = mr8(info + (u32)i);
-#ifdef _WIN32
-#define SAME_PATH(a, b) (!_stricmp(a, b))   /* NTFS ignores case */
-#else
-#define SAME_PATH(a, b) (!strcmp(a, b))
-#endif
-            int k; for (k = 0; k < 32 && !(fds[k] && fd_final[k][0] && SAME_PATH(fd_final[k], hp)); k++) {}
-            if (k < 32) {                                                      /* staged: set at Close, on the new file */
+            set_times(hp, dt, flags & 1, flags & 2);
+            for (int k = 0; k < 32; k++) {                                     /* every fd open for writing on it: set again after its Close */
+                if (!fds[k] || !fd_path[k][0] || !SAME_PATH(fd_path[k], hp)) continue;
                 if (flags & 1) memcpy(fd_times[k], dt, 8);
                 if (flags & 2) memcpy(fd_times[k] + 8, dt + 8, 8);
                 fd_tflags[k] |= (u8)(flags & 3);
-            } else set_times(hp, dt, flags & 1, flags & 2);
+            }
         }
         if (flags & 0x10 && info) {
             char nn[33]; for (int i = 0; i < 32; i++) nn[i] = (char)mr8(info + 32 + i); nn[32] = 0;

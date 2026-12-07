@@ -873,12 +873,17 @@ directory/file is a host one. Slot 2 is empty (GetInfo -10).
   Checked with a scratch harness (mode 0x402 then Close) and a scripted
   overwrite save ("SAVE COMPLETE"). While a staged file is open: a Delete
   or rename of the target is undone at Close, another open handle on it
-  makes the replace fail, GetDir shows the old size, and SetFileInfo times
-  for the target are kept and set on the new file after the replace.
-- Flush and Close return -5 on any fd after a failed Write (ferror).
-- Not done: SetFileInfo sets times and renames, but attributes (flag 4) are
-  not kept; free space is a fixed 7000 clusters;
-  no PS1 cards, no real .ps2 card image (a folder, not an 8 MB file).
+  makes the replace fail (except a second staged rewrite: the last Close
+  wins), and GetDir shows the old size.
+- SetFileInfo times (flags 1/2) are set at once, and set again after Close
+  on every fd open for writing on that file (in place or staged): the last
+  buffered write, or the replace, would overwrite them. So they win over
+  later Writes too, and a failed staged replace leaves the new times on the
+  old file.
+- Flush and Close return -5 on any fd after a stream error (ferror: a failed
+  Write or Read).
+- Not done: SetFileInfo attributes (flag 4) are not kept; no PS1 cards, no
+  real .ps2 card image (a folder, not an 8 MB file).
 
 ## Coverage crawls (2026-11-20)
 PAD_SCRIPT now takes 4096 events (pad.c). Scripted crawls with
