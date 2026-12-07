@@ -297,6 +297,8 @@ def replace_dir(tmp, final):
     """Swap tmp in for final. final is first moved aside whole, so a failure
     never leaves it half deleted (with its launcher marker gone)."""
     old = final + ".old"
+    if not os.path.exists(final) and os.path.isdir(old):
+        rename_dir(old, final)     # an earlier update stopped between its renames: .old is the install
     shutil.rmtree(old, ignore_errors=True)
     if os.path.exists(old):
         raise Fail("%s is left from an earlier update and cannot be deleted (a file in it is open?). "
@@ -826,6 +828,7 @@ class Image:
             self.ss = 2048
         else:
             raise DiscFail("%s is not a disc image (its size fits neither .bin nor .iso sectors)" % os.path.basename(self.path))
+        self.nsect = n // self.ss
         self.f = open(self.path, "rb")
 
     def _chdread(self, *args):
@@ -886,8 +889,9 @@ class Image:
             raise Fail("%s is not a game disc image (no ISO 9660 file system)" % os.path.basename(self.path))
         return self._dir(struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0], dirs)
 
-    def read(self, name):
-        """A file by its path, e.g. SLUS_201.59 or ASSETS/ICON.DAT."""
+    def read(self, name, limit=None):
+        """A file by its path, e.g. SLUS_201.59 or ASSETS/ICON.DAT. A file that runs past the end of
+        the image, or is larger than limit bytes, is a damaged disc: Fail before reading it."""
         parts = name.upper().split("/")
         ent = None
         if len(parts) == 1:
@@ -900,6 +904,9 @@ class Image:
         if not ent:
             raise Fail("%s is not on this disc: is it %s (%s)?" % (name, GAME_NAME, GAME_SERIAL))
         lba, size = ent
+        if (limit is not None and size > limit) or lba + (size + 2047) // 2048 > self.nsect:
+            raise Fail("%s: %s on the disc image is damaged (%d bytes at sector %d)"
+                       % (os.path.basename(self.path), name, size, lba))
         return b"".join(self.sector(lba + i) for i in range((size + 2047) // 2048))[:size]
 
 
@@ -916,7 +923,7 @@ def identify(C, path):
     if cached is None:
         im = Image(path)
         try:
-            cnf = im.read("SYSTEM.CNF").decode("ascii", "replace")
+            cnf = im.read("SYSTEM.CNF", limit=64 << 10).decode("ascii", "replace")   # a few hundred bytes on real discs
             m = re.search(r"BOOT2\s*=\s*cdrom0:\\?([^;\s]+)", cnf, re.I)
             cached = m.group(1).upper() if m else ""
         except ChdFail:
@@ -1259,15 +1266,25 @@ def compile_game(P, C, log, progress=None):
     if not os.path.isfile(P.ini):
         with open(P.ini, "w", encoding="utf-8", newline="\n") as f:
             f.write(default_ini_text())
+    # the game's ELF (the runtime loads it at start) goes in last: it is the file RecompLauncher takes as "built"
+    # (recomplauncher.json prepare.done), the same name on Windows and Linux (bmx2.exe / bmx2).
+    # Both new files are staged first, so a failed copy (disk full) publishes neither.
+    elf = os.path.join(P.game, GAME_EXE)
+    try:
+        shutil.copyfile(os.path.join(P.discfiles, GAME_EXE), elf + ".new")
+    except OSError as e:
+        for f in (tmp, elf + ".new"):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        raise Fail("cannot copy %s into %s (%s): the game is unchanged" % (GAME_EXE, P.game, e))
     try:
         os.replace(tmp, P.exe)
     except OSError:
         os.remove(tmp)
+        os.remove(elf + ".new")
         raise Fail("%s is in use: close the game and build again" % EXE_FILE)
-    # the game's ELF (the runtime loads it at start) goes in last: it is the file RecompLauncher takes as "built"
-    # (recomplauncher.json prepare.done), the same name on Windows and Linux (bmx2.exe / bmx2)
-    elf = os.path.join(P.game, GAME_EXE)
-    shutil.copyfile(os.path.join(P.discfiles, GAME_EXE), elf + ".new")
     os.replace(elf + ".new", elf)
     C.set("build_chd", any(os.path.basename(p) == "libchdr_all.c" for p in src))   # before build_key: built_ok trusts it
     C.set("build_watch", _source_watches(src))     # the game can close itself when this program ends (play)

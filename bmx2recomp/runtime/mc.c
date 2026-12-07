@@ -38,6 +38,33 @@ enum { OK = 0, CHANGED = -1, NOFORMAT = -2, FULL = -3, NOENTRY = -4, DENIED = -5
 int g_log_mc;
 static FILE *fds[32];
 static u8 fd_is_save[32];   /* the fd is BMX2SAVE.DAT: reading it tells achievements.c */
+/* An existing file opened to be rewritten (mode 0x400) is written to a staging
+ * file beside the card folder (memcard\stageN.tmp, outside mc0: GetDir never
+ * lists it) and replaces the old file at Close, only once every byte is on
+ * disk. A full disk then fails that save and keeps the previous one. */
+static char fd_final[32][2048];   /* "" = not staged */
+
+static void stage_path(int k, char *out, size_t n) { snprintf(out, n, MC_ROOT PATH_SEP "stage%d.tmp", k); }
+
+/* close fd k; a staged file replaces its target. 0, or DENIED when the data did not reach the disk */
+static int mc_close(int k) {
+    FILE *f = fds[k]; fds[k] = 0;
+    char final[2048]; memcpy(final, fd_final[k], sizeof final); fd_final[k][0] = 0;
+    if (!final[0]) return fclose(f) == 0 ? OK : DENIED;
+    char tmp[64]; stage_path(k, tmp, sizeof tmp);
+    int ok = fflush(f) == 0 && !ferror(f);
+#ifdef _WIN32
+    if (ok) ok = FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))) != 0;
+    ok = fclose(f) == 0 && ok;
+    if (ok) ok = MoveFileExA(tmp, final, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    if (ok) ok = fsync(fileno(f)) == 0;
+    ok = fclose(f) == 0 && ok;
+    if (ok) ok = rename(tmp, final) == 0;
+#endif
+    if (!ok) { remove(tmp); LOG("mc: could not write %s (disk full?): the old file is kept\n", final); }
+    return ok ? OK : DENIED;
+}
 static char cwd[2][1024] = { "/", "/" };
 static int seen[2];
 
@@ -223,9 +250,12 @@ static int mc_open(int port, const char *path, u32 mode) {
     if ((mode & 3) == 1) m = "rb";
     else if (mode & 0x400 || !exists) m = (mode & 3) == 3 ? "w+b" : "wb";
     else m = "r+b";
-    FILE *f = fopen(hp, m);
+    int stage = exists && (mode & 3) != 1 && (mode & 0x400);   /* rewrite: keep the old file until Close */
+    char tmp[64]; if (stage) stage_path(k, tmp, sizeof tmp);
+    FILE *f = fopen(stage ? tmp : hp, m);
     if (!f) return exists ? DENIED : NOENTRY;
     fds[k] = f;
+    snprintf(fd_final[k], sizeof fd_final[k], "%s", stage ? hp : "");
     fd_is_save[k] = (mode & 3) == 1 && strstr(path, "BMX2SAVE.DAT") != NULL;   /* opened to read only */
     return k;
 }
@@ -256,7 +286,7 @@ void mc_rpc(u32 fn, u8 *b) {
         }
         break; }
     case 2: r = mc_open((int)rd(b, 0), (const char *)b + 20, rd(b, 8)); break;
-    case 3: { u32 k = rd(b, 0); if (k < 32 && fds[k]) { fclose(fds[k]); fds[k] = 0; } r = 0; break; }
+    case 3: { u32 k = rd(b, 0); r = k < 32 && fds[k] ? mc_close((int)k) : 0; break; }
     case 4: { u32 k = rd(b, 0); if (k >= 32 || !fds[k]) { r = -4; break; }     /* Seek */
         int org = (int)rd(b, 20);
         _fseeki64(fds[k], (s32)rd(b, 16), org == 1 ? SEEK_CUR : org == 2 ? SEEK_END : SEEK_SET);

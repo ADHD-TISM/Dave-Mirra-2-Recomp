@@ -218,14 +218,16 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 /* The window goes on the Dell AW3418DW: the 3440x1440 monitor, else any
- * non-primary one. Device names (\\.\DISPLAYn) change between boots. */
-static RECT mon_rect; static int mon_found; static char mon_name[32];
+ * non-primary one, else the primary one (one monitor: gsgl_init still fits
+ * the window into its work area). Device names (\\.\DISPLAYn) change between boots. */
+static RECT mon_rect, prim_rect; static int mon_found, prim_found; static char mon_name[32], prim_name[32];
 static BOOL CALLBACK mon_cb(HMONITOR m, HDC d, LPRECT r, LPARAM p) {
     (void)d; (void)r; (void)p;
     MONITORINFOEXA mi; mi.cbSize = sizeof mi;
     if (!GetMonitorInfoA(m, (MONITORINFO *)&mi)) return TRUE;
     int w = mi.rcMonitor.right - mi.rcMonitor.left, h = mi.rcMonitor.bottom - mi.rcMonitor.top;
     int dell = w == 3440 && h == 1440;
+    if (mi.dwFlags & MONITORINFOF_PRIMARY) { prim_rect = mi.rcWork; prim_found = 1; snprintf(prim_name, sizeof prim_name, "%s", mi.szDevice); }
     if (getenv("GS_PRIMARY_MONITOR")) {   /* debug (start-up only): put the window on the primary monitor */
         if (mi.dwFlags & MONITORINFOF_PRIMARY) { mon_rect = mi.rcWork; mon_found = 1; snprintf(mon_name, sizeof mon_name, "%s", mi.szDevice); }
         return TRUE;
@@ -284,7 +286,8 @@ void gsgl_pump(void) {
     }
 }
 /* The window goes on the Dell AW3418DW: the 3440x1440 monitor, else any
- * non-primary one (display 0 is the primary). */
+ * non-primary one, else the primary one (display 0; one monitor: gsgl_init
+ * still fits the window into its usable area). */
 static SDL_Rect mon_rect; static int mon_found; static char mon_name[64];
 static void find_monitor(void) {
     int n = SDL_GetNumVideoDisplays();
@@ -297,6 +300,11 @@ static void find_monitor(void) {
         else continue;
         snprintf(mon_name, sizeof mon_name, "%s", SDL_GetDisplayName(i) ? SDL_GetDisplayName(i) : "a display");
         if (mon_found == 2) break;
+    }
+    SDL_Rect u;
+    if (!mon_found && n > 0 && !SDL_GetDisplayUsableBounds(0, &u)) {
+        mon_rect = u; mon_found = 1;
+        snprintf(mon_name, sizeof mon_name, "%s", SDL_GetDisplayName(0) ? SDL_GetDisplayName(0) : "the primary display");
     }
 }
 int gsgl_window_shown(void) { return win && shown; }
@@ -1823,10 +1831,18 @@ static void choose_vsync(void) {
            as before. */
         if (!want && hz > 61) want = 1;
     }
-    static int last_other, last_hz;
+    /* a driver may refuse an interval (2 at 120 Hz): use the interval it took, 1 or else 0
+       (timer pacing), and do not ask for the refused one again */
+    static int last_other, last_hz, refused_want = -1, refused_got;
+    if (want && want == refused_want) want = refused_got;
+    if (want != vsync_interval && !swap_interval_fn(want)) {
+        int got = want > 1 && swap_interval_fn(1) ? 1 : 0;
+        if (!got) swap_interval_fn(0);
+        LOG("gs: the driver refused swap interval %d: using %d\n", want, got);
+        refused_want = want; refused_got = got; want = got;
+    }
     int locked = want && hz >= 59 * want && hz <= 61 * want;
     if (want != vsync_interval || other != last_other || (want && hz != last_hz)) {
-        if (want != vsync_interval) swap_interval_fn(want);
         vsync_interval = want; last_other = other; last_hz = hz;
         LOG("gs: %s (display %d Hz%s)\n", !want ? "vsync off, timer pacing" : locked ? "frames paced by vsync"
             : "vsync on, each frame held to the next refresh", hz,
@@ -1895,8 +1911,9 @@ int gsgl_init(int show_window, int scale) {
     int ww = g_cfg.window_w ? g_cfg.window_w : 1280, wh = g_cfg.window_h ? g_cfg.window_h : (g_cfg.widescreen ? 720 : 960);
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
     find_monitor();
-    if (mon_found) {
+    if (mon_found) {   /* fit into the usable area (the frame is the window manager's); keep the shape */
         if (wh > mon_rect.h) { ww = ww * mon_rect.h / wh; wh = mon_rect.h; }
+        if (ww > mon_rect.w) { wh = wh * mon_rect.w / ww; ww = mon_rect.w; }
         x = mon_rect.x + (mon_rect.w - ww) / 2; y = mon_rect.y + (mon_rect.h - wh) / 2;
     }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -1926,9 +1943,11 @@ int gsgl_init(int show_window, int scale) {
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     int ww = r.right - r.left, wh = r.bottom - r.top, x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     EnumDisplayMonitors(NULL, NULL, mon_cb, 0);
-    if (mon_found) {
+    if (!mon_found && prim_found) { mon_rect = prim_rect; mon_found = 1; memcpy(mon_name, prim_name, sizeof mon_name); }
+    if (mon_found) {   /* fit the whole window, frame included, into the work area; keep its shape */
         int mw = mon_rect.right - mon_rect.left, mh = mon_rect.bottom - mon_rect.top;
         if (wh > mh) { ww = ww * mh / wh; wh = mh; }
+        if (ww > mw) { wh = wh * mw / ww; ww = mw; }
         x = mon_rect.left + (mw - ww) / 2; y = mon_rect.top + (mh - wh) / 2;
     }
     wnd = CreateWindowA("bmx2recomp", "Dave Mirra Freestyle BMX 2", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),

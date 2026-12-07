@@ -279,17 +279,19 @@ static void move(int d) {
     do { sel = (sel + d + IT_N) % IT_N; } while (is_header(sel));
 }
 
-/* write the settings changed since the menu opened into bmx2.ini (on close,
-   on Exit game and when the window is closed with the menu open) */
+/* write the settings changed and not yet saved into bmx2.ini (on close, on
+   Exit game and when the window is closed). A failed write (bmx2.ini locked
+   for a moment) keeps them pending: the next close or the exit tries again. */
 int menu_save_pending(void) {
     const char *keys[IT_N], *vals[IT_N]; char buf[IT_N][32]; int nk = 0;
     for (int i = 0; i < IT_N; i++) {
         if (!dirty[i] || !ini_key[i]) continue;
         ini_value(i, buf[nk], sizeof buf[nk]);
         keys[nk] = ini_key[i]; vals[nk] = buf[nk]; nk++;
-        dirty[i] = 0;
     }
-    return nk ? config_save(keys, vals, nk) : 0;
+    if (!nk || !config_save(keys, vals, nk)) return 0;
+    memset(dirty, 0, sizeof dirty);
+    return 1;
 }
 
 static int ntest;              /* MENU_TEST, below */
@@ -299,8 +301,7 @@ static int test_next(void);
 static void run_menu(void) {
     g_menu_open = 1;
     pad_rumble_stop();
-    sel = IT_RESUME; exit_armed = 0; nkeys = 0;
-    memset(dirty, 0, sizeof dirty);
+    sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */
     snapshot();                             /* the panel is ready before it shows */
     g_menu_visible = 1;
     pad_prev = pad_menu_buttons();          /* the buttons that opened it are not presses */

@@ -100,7 +100,8 @@ are older snapshots, kept for history.
   `plat_sdl.c` + gs_gl.c/spu2.c branches: window + OpenGL 3.3 core context
   (SDL_GL_*; GL 1.1 from libGL, the rest loaded as on Windows), event pump
   (close, F11/Alt+Enter, keys to menu_on_key), monitor choice (3440x1440
-  first, else a non-primary display), vsync (SDL_GL_SetSwapInterval, display
+  first, else a non-primary display, else display 0; the window is fitted
+  into its usable area in both directions), vsync (SDL_GL_SetSwapInterval, display
   Hz from SDL), keyboard (GetAsyncKeyState over SDL_GetKeyboardState, VK
   codes mapped to scancodes; letters and digits by layout as Windows does),
   gamepads (SDL_GameController read in XInput's layout, so pad.c's XInput
@@ -729,7 +730,9 @@ frames 125 -> 40. No audio underruns in the level either way.
   hold the rate: in a window the compositor followed the 120 Hz primary).
   Off: `vsync = 0` in bmx2.ini or NO_VSYNC=1, and when
   the window's monitor is driven by another graphics chip than the renderer
-  unless `vsync_two_chip = 1` (see "Two-chip laptops"). Audio: the waveOut
+  unless `vsync_two_chip = 1` (see "Two-chip laptops"). A driver that
+  refuses the interval (2 at 120 Hz) gets 1, else 0 (timer pacing), and the
+  refused interval is not asked for again that run. Audio: the waveOut
   thread skips 1 frame in 256 while more than ~64 ms is queued (exit line
   "frames dropped for drift").
 - High refresh (2026-12-07): a monitor between the 60 Hz multiples (75, 100,
@@ -862,6 +865,15 @@ directory/file is a host one. Slot 2 is empty (GetInfo -10).
   BASLUS-20159BMX2GAME) and shows "SAVE COMPLETE"; after a reboot Load Game
   shows "LOAD COMPLETE". The game also opens BMX2PARK.DAT / BMX2RPLY.DAT
   (park editor, replays) at boot. `--log-mc` logs every call.
+- Rewrites (2026-12-07, Codex review): an existing file opened with mode
+  0x400 (truncate) is written to memcard\stageN.tmp and replaces the file at
+  Close only after flush + FlushFileBuffers/fsync; a failure keeps the old
+  file and Close returns -5. This game never uses 0x400: Save Game over an
+  existing save opens BMX2SAVE.DAT with mode 2 (in place, same 24704 bytes).
+  Checked with a scratch harness (mode 0x402 then Close) and a scripted
+  overwrite save ("SAVE COMPLETE"). Limits while a staged file is open:
+  a Delete or rename of the target is undone at Close, another open handle
+  on it makes the replace fail, and GetDir shows the old size.
 - Not done: SetFileInfo only renames; free space is a fixed 7000 clusters;
   no PS1 cards, no real .ps2 card image (a folder, not an 8 MB file).
 
@@ -1540,7 +1552,8 @@ player 2 pad); Exit game (press twice).
   key is replaced in place (line endings, comments, long lines kept), missing
   keys are appended, via bmx2.ini.new (flushed to disk, then MoveFileEx
   write-through); on an error, or a file with NUL bytes (UTF-16), the file
-  stays. Only if a bmx2.ini was read at start-up.
+  stays. Only if a bmx2.ini was read at start-up. A failed write keeps the
+  settings pending (menu.c dirty[]): the next menu close or the exit tries again.
 - Widescreen: a camera takes the aspect when it is made (hook 11dfd0, a0 =
   cam; callers fn 100ad0, 11dc98, 16cd40). The hook records per camera the
   setting it was made with (cam_ws: 32 cameras, the least recently used is

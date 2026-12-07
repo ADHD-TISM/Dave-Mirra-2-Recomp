@@ -243,6 +243,51 @@ def test_image_reads_subfolders(d):
         im.close()
 
 
+def test_image_refuses_a_file_past_the_end_or_over_the_limit(d):
+    # a damaged directory: SYSTEM.CNF claims nearly 4 GiB on a 32-sector image
+    p = os.path.join(d, "bad.iso")
+    _make_iso(p)
+    data = bytearray(open(p, "rb").read())
+    root = 20 * 2048
+    data[root:root + 2048] = (_dirrec("\0", 20, 2048, True) + _dirrec("\1", 20, 2048, True)
+                              + _dirrec("SYSTEM.CNF;1", 30, 0xfffff000, False)
+                              + _dirrec("SLUS_201.59;1", 30, 5, False)).ljust(2048, b"\0")
+    open(p, "wb").write(bytes(data))
+    im = bl.Image(p)
+    try:
+        expect_fail(lambda: im.read("SYSTEM.CNF"), "damaged")
+        expect_fail(lambda: im.read("SLUS_201.59", limit=4), "damaged")
+        check(im.read("SLUS_201.59", limit=5) == b"slus!", "a file at the limit reads")
+    finally:
+        im.close()
+
+
+def test_replace_dir_restores_old_after_a_stopped_update(d):
+    # an earlier update moved final to .old and stopped: the retry must not delete .old before
+    # the new folder is in, and a failing swap must leave the old install in place
+    final, tmp = os.path.join(d, "final"), os.path.join(d, "tmp")
+    os.makedirs(final + ".old"); open(os.path.join(final + ".old", "old.txt"), "w").close()
+    os.makedirs(tmp); open(os.path.join(tmp, "new.txt"), "w").close()
+    real = bl.rename_dir
+    def failing(src, dst):
+        if src == tmp:
+            raise PermissionError("simulated: tmp is locked")
+        real(src, dst)
+    bl.rename_dir = failing
+    try:
+        bl.replace_dir(tmp, final)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("the simulated failure did not surface")
+    finally:
+        bl.rename_dir = real
+    check(os.path.isdir(final) and os.listdir(final) == ["old.txt"], "old install lost: %r" % os.listdir(d))
+    bl.replace_dir(tmp, final)          # the next retry succeeds
+    check(os.listdir(final) == ["new.txt"], os.listdir(final))
+    check(not os.path.exists(final + ".old"), ".old left")
+
+
 def test_image_reads_a_chd_through_chdread(d):
     iso = os.path.join(d, "game.iso")
     _make_iso(iso)
