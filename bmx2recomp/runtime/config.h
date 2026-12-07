@@ -17,7 +17,7 @@ typedef struct {
     int stretch;            /* 1 = fill the window instead of 4:3 */
     int smooth;             /* 1 = linear filter when enlarging, 0 = nearest */
     int frame_limit;        /* 0 = run as fast as possible */
-    int vsync;              /* 1 = present in step with a 60/120 Hz display (gs_gl.c choose_vsync) */
+    int vsync;              /* 1 = present in step with the display's refresh, 60 Hz or more (gs_gl.c choose_vsync) */
     int vsync_two_chip;     /* 1 = keep vsync when another graphics chip drives the monitor (no tearing, uneven frames) */
     int gamepad;            /* 0 = ignore gamepads (old key: config_load moves it to pad1/pad2 = keyboard/off) */
     int rumble;             /* 1 = gamepad vibration when the game asks for it */

@@ -190,7 +190,8 @@ static void pace(void) {
     if (g_turbo) { done = now; return; }
     static int period;
     if (!period) { period = 1; timeBeginPeriod(1); }   /* else Sleep() rounds to ~15.6 ms and frames run late */
-    /* 59.94 Hz like the PS2, or 60.00 with vsync on a 60 Hz display: the swap
+    /* 59.94 Hz like the PS2, or 60.00 with vsync on (any display over 59 Hz,
+     * gs_gl.c choose_vsync): the swap
      * alone does not hold the rate (in a window, the compositor followed the
      * 120 Hz primary monitor), so the timer keeps the cadence and vsync only
      * lines presentation up with the scan-out. */

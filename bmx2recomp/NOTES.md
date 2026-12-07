@@ -723,7 +723,8 @@ main thread. Measured (real time, window on the 60 Hz Dell, route to frame
 9400): GPU 3D engine 8-10% busy, CPU one core full. Presentation gaps over
 20 ms after frame 6600 (frames shown twice): 447 before, 26 now. EE slow
 frames 125 -> 40. No audio underruns in the level either way.
-- Vsync (gs_gl.c choose_vsync): at a 60/120/180/240 Hz monitor the swap
+- Vsync (gs_gl.c choose_vsync): at a 60 Hz monitor or a multiple (see "High
+  refresh" below for the rates in between) the swap
   interval is refresh/60 and the timer paces 60.00 Hz instead of 59.94 (the
   swap alone does not hold the rate: in a window the compositor followed the
   120 Hz primary). Off: `vsync = 0` in bmx2.ini or NO_VSYNC=1, and when
