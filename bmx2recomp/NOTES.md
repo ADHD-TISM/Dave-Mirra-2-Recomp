@@ -873,13 +873,14 @@ directory/file is a host one. Slot 2 is empty (GetInfo -10).
   Checked with a scratch harness (mode 0x402 then Close) and a scripted
   overwrite save ("SAVE COMPLETE"). While a staged file is open: a Delete
   or rename of the target is undone at Close, another open handle on it
-  makes the replace fail (except a second staged rewrite: the last Close
-  wins), and GetDir shows the old size.
+  makes the replace fail on Windows (except a second staged rewrite: the
+  last Close wins), and GetDir shows the old size.
 - SetFileInfo times (flags 1/2) are set at once, and set again after Close
-  on every fd open for writing on that file (in place or staged): the last
-  buffered write, or the replace, would overwrite them. So they win over
-  later Writes too, and a failed staged replace leaves the new times on the
-  old file.
+  on every fd open for writing on that file (in place or staged), as mcman
+  does (ps2sdk mcman, behaviour only): the created time always; the
+  modified time only if that fd wrote nothing since its last Flush, else the
+  Close or Flush time (mcman stamps a written file at Flush and Close). A
+  failed staged replace leaves the new times on the old file.
 - Flush and Close return -5 on any fd after a stream error (ferror: a failed
   Write or Read).
 - Not done: SetFileInfo attributes (flag 4) are not kept; no PS1 cards, no

@@ -46,8 +46,10 @@ static char fd_path[32][2048];    /* host path of a writable fd; "" = opened to 
 static u8 fd_staged[32];          /* fd_path is replaced by memcard\stageN.tmp at Close */
 /* SetFileInfo times for a file open for writing: the last buffered write at
  * Close (or the replace of a staged file) would overwrite them, so they are
- * kept here and set on the file after Close */
+ * kept here and set on the file after Close. As mcman does: the created time
+ * always; the modified time only if the fd wrote nothing, else the Close time */
 static u8 fd_times[32][16], fd_tflags[32];   /* 16 date bytes; flags 1 created, 2 modified */
+static u8 fd_written[32];                    /* a Write put at least 1 byte */
 
 #ifdef _WIN32
 #define SAME_PATH(x, y) (!_stricmp(x, y))   /* NTFS ignores case */
@@ -58,12 +60,22 @@ static u8 fd_times[32][16], fd_tflags[32];   /* 16 date bytes; flags 1 created, 
 static void stage_path(int k, char *out, size_t n) { snprintf(out, n, MC_ROOT PATH_SEP "stage%d.tmp", k); }
 static void set_times(const char *hp, const u8 *dt, int create, int modify);
 
+/* 8 date bytes (0, sec, min, hour, day, month, year16) for the local time now, as put_dt writes */
+static void now_dt(u8 *d) {
+    time_t t = time(NULL); struct tm *g = localtime(&t);
+    u16 y = (u16)(g->tm_year + 1900);
+    d[0] = 0; d[1] = (u8)g->tm_sec; d[2] = (u8)g->tm_min; d[3] = (u8)g->tm_hour; d[4] = (u8)g->tm_mday; d[5] = (u8)(g->tm_mon + 1);
+    memcpy(d + 6, &y, 2);
+}
+
 /* close fd k; a staged file replaces its target. 0, or DENIED when the data did not reach the disk */
 static int mc_close(int k) {
     FILE *f = fds[k]; fds[k] = 0;
     char final[2048]; memcpy(final, fd_path[k], sizeof final); fd_path[k][0] = 0;
     int staged = fd_staged[k]; fd_staged[k] = 0;
     int tf = fd_tflags[k]; fd_tflags[k] = 0;
+    if ((tf & 2) && fd_written[k]) now_dt(fd_times[k] + 8);   /* written: mcman stamps the Close time */
+    fd_written[k] = 0;
     int ok = fflush(f) == 0 && !ferror(f);   /* ferror: an earlier stream error (Write, Read or Flush) */
     if (!staged) {
         ok = fclose(f) == 0 && ok;
@@ -274,7 +286,7 @@ static int mc_open(int port, const char *path, u32 mode) {
     if (!f) return exists ? DENIED : NOENTRY;
     fds[k] = f;
     snprintf(fd_path[k], sizeof fd_path[k], "%s", (mode & 3) != 1 ? hp : "");
-    fd_staged[k] = (u8)stage; fd_tflags[k] = 0;
+    fd_staged[k] = (u8)stage; fd_tflags[k] = 0; fd_written[k] = 0;
     fd_is_save[k] = (mode & 3) == 1 && strstr(path, "BMX2SAVE.DAT") != NULL;   /* opened to read only */
     return k;
 }
@@ -321,13 +333,19 @@ void mc_rpc(u32 fn, u8 *b) {
     case 6: { u32 k = rd(b, 0), head = rd(b, 20), body = rd(b, 12), src = rd(b, 24);   /* Write */
         if (k >= 32 || !fds[k]) { r = -4; break; }
         if (head > 16) head = 16;
+        if (head || (body && src)) fd_written[k] = 1;                         /* Close stamps the modified time */
         size_t put = fwrite(b + 32, 1, head, fds[k]);
         if (body && src) {
             u8 *tmp = malloc(body); for (u32 i = 0; i < body; i++) tmp[i] = mr8(src + i);
             put += fwrite(tmp, 1, body, fds[k]); free(tmp);
         }
         r = (int)put; break; }
-    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && (fflush(fds[k]) || ferror(fds[k])) ? DENIED : 0; break; }   /* Flush; ferror: an earlier stream error, as Close reports */
+    case 10: { u32 k = rd(b, 0); r = k < 32 && fds[k] && (fflush(fds[k]) || ferror(fds[k])) ? DENIED : 0;   /* Flush; ferror: an earlier stream error, as Close reports */
+        if (k < 32 && fds[k]) {                                                /* mcman stamps a written file at Flush too */
+            if (fd_written[k] && (fd_tflags[k] & 2)) now_dt(fd_times[k] + 8);
+            fd_written[k] = 0;
+        }
+        break; }
     case 12: {                                                                 /* ChDir(port, slot, new, old*) */
         int port = (int)rd(b, 0) & 1; const char *p = (const char *)b + 20;
         if (rd(b, 16)) { const char *c = cwd[port]; u32 i = 0; for (; c[i] && i < 1023; i++) mw8(MC_CURDIR_BUF + i, (u8)c[i]); mw8(MC_CURDIR_BUF + i, 0); }
