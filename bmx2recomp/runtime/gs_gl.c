@@ -101,6 +101,8 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glBufferSubData, (GLenum, ptrdiff_t, GLsizeiptr, const void *)) \
     X(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void *)) \
     X(void, glEnableVertexAttribArray, (GLuint)) \
+    X(void, glDisableVertexAttribArray, (GLuint)) \
+    X(void, glVertexAttrib4f, (GLuint, GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, glGenFramebuffers, (GLsizei, GLuint *)) \
     X(void, glDeleteFramebuffers, (GLsizei, const GLuint *)) \
     X(void, glBindFramebuffer, (GLenum, GLuint)) \
@@ -338,6 +340,7 @@ static void *gl_proc(const char *n) { return egl_ctx ? (void *)eglGetProcAddress
 
 /* ---- GL objects -------------------------------------------------------------- */
 static GLuint prog, cprog, vao, vbo;
+static GLuint uvr_vbo;   /* attribute 4: each triangle's texel range (sprite_edges), same vertex index as vbo */
 static struct {
     GLint rtsize, half, yoff, tex, tme, fst, tfx, tcc, linear, rt24, aem, tsize, tmap, wrap, region, ta0;
     GLint atst, aref, afail_pass, fge, fogcol, abe, csel, pabe, fba, abd, sgn, fix;
@@ -351,17 +354,20 @@ static const char *vs_src =
     "layout(location=1) in vec4 a_col;\n"
     "layout(location=2) in vec3 a_tex;\n"
     "layout(location=3) in float a_fog;\n"
+    "layout(location=4) in vec4 a_uvr;\n"
     "uniform vec2 u_rtsize; uniform float u_half; uniform float u_yoff;\n"
     "noperspective out vec4 v_col; noperspective out vec3 v_tex; noperspective out float v_fog; noperspective out float v_z;\n"
+    "flat out vec4 v_uvr;\n"
     "void main() {\n"
     "  vec2 p = vec2(a_pos.x + u_half, a_pos.y + u_yoff + u_half) / u_rtsize * 2.0 - 1.0;\n"
     "  gl_Position = vec4(p, 0.0, 1.0);\n"
-    "  v_col = a_col; v_tex = a_tex; v_fog = a_fog; v_z = a_pos.z;\n"
+    "  v_col = a_col; v_tex = a_tex; v_fog = a_fog; v_z = a_pos.z; v_uvr = a_uvr;\n"
     "}\n";
 
 static const char *fs_src =
     "#version 330 core\n"
     "noperspective in vec4 v_col; noperspective in vec3 v_tex; noperspective in float v_fog; noperspective in float v_z;\n"
+    "flat in vec4 v_uvr;\n"
     "layout(location=0, index=0) out vec4 o_col;\n"
     "layout(location=0, index=1) out vec4 o_fac;\n"
     "uniform sampler2D u_tex, u_mip1, u_mip2, u_mip3, u_mip4, u_mip5, u_mip6;\n"
@@ -409,6 +415,9 @@ static const char *fs_src =
     "  vec4 col = floor(v_col);\n"
     "  if (u_tme == 1) {\n"
     "    vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;\n"
+    /* above 1x, a flat sprite's edge pixels fall between texels: keep the sample inside its own texels
+       (at 1x they land on texel centres and the filter never reaches the wrapped neighbour) */
+    "    if (v_uvr.x <= v_uvr.z) uv = clamp(uv, v_uvr.xy + 0.5, max(v_uvr.zw - 0.5, v_uvr.xy + 0.5));\n"
     "    vec4 t;\n"
     "    float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;\n"
     "    if (u_mxl > 0) lod = max(lod, u_mipmin);\n"
@@ -872,7 +881,7 @@ static u32 nv;
 static gs_draw_state cur;
 static int have;
 static GLuint fb_tex; static int fb_w, fb_h;   /* copy of a target that is drawn and sampled at once */
-static u64 n_batches, n_draw_verts, n_culled, n_mip_batches, n_mip_skip0, n_mip_no0;
+static u64 n_batches, n_draw_verts, n_culled, n_mip_batches, n_mip_skip0, n_mip_no0, n_edge_batches;
 /* 1x1 black: level 0 of a mipmapped batch that never samples it */
 static GLuint dummy_tex(void) {
     static GLuint t;
@@ -912,6 +921,59 @@ static GLint vbo_put(const gs_vertex *v, u32 n) {
     GLint first = (GLint)(vbo_off / sizeof(gs_vertex));
     vbo_off += bytes;
     return first;
+}
+
+/* Above 1x, a flat (2D) textured triangle's edge pixels sample between texels, and the
+ * filter then mixes in the texel across the edge: for a REPEAT texture that is the
+ * opposite side of the texture, which drew thin lines where menu and HUD sprites meet.
+ * At 1x those pixels land on texel centres (the game offsets its sprites by half a pixel).
+ * For each sprite-shaped triangle (flat, screen-aligned, texture aligned), attribute 4
+ * carries its texel range and the shader keeps the sample half a texel inside it.
+ * Other triangles and 1x are left as they were.
+ * Returns 1 if attribute 4 is on. */
+static float uvr[MAXV][4];
+static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
+    if (S <= 1 || !st->tme || st->prim == 1 || n < 3) return 0;
+    if (!st->fst && !(vb[0].q == vb[1].q && vb[1].q == vb[2].q)) return 0;   /* a 3D batch: no per-triangle work */
+    float tw = (float)(1u << st->tw), th = (float)(1u << st->th);
+    int any = 0;
+    for (u32 i = 0; i + 2 < n; i += 3) {
+        float r[4] = { 1, 1, 0, 0 };   /* no range */
+        int flat = st->fst || (vb[i].q != 0 && vb[i + 1].q == vb[i].q && vb[i + 2].q == vb[i].q);
+        if (flat) {
+            float mnu = 1e30f, mnv = 1e30f, mxu = -1e30f, mxv = -1e30f, uu[3], vv[3];
+            for (int k = 0; k < 3; k++) {
+                const gs_vertex *p = &vb[i + k];
+                float u = st->fst ? p->s : p->s / p->q * tw, v = st->fst ? p->t : p->t / p->q * th;
+                uu[k] = u; vv[k] = v;
+                if (u < mnu) mnu = u; if (u > mxu) mxu = u; if (v < mnv) mnv = v; if (v > mxv) mxv = v;
+            }
+            /* sprite-shaped: half of a screen-aligned rectangle with its texture aligned the same way
+               (corners sharing x share u, corners sharing y share v); a model's triangles (the rider
+               has a constant Q too) are not, and clamping them per triangle would break their texture */
+            int sx = 0, sy = 0, ok = 1;
+            for (int a = 0; a < 3; a++) for (int b = a + 1; b < 3; b++) {
+                if (vb[i + a].x == vb[i + b].x) { sx = 1; if (uu[a] != uu[b]) ok = 0; }
+                if (vb[i + a].y == vb[i + b].y) { sy = 1; if (vv[a] != vv[b]) ok = 0; }
+            }
+            /* tiled sprites too (a menu box repeats its texture 8.6 times): the clamp works on the
+               unwrapped texel range, so the repeat inside the sprite stays and only the filter's reach
+               past its first and last texel goes, as at 1x */
+            if (ok && sx && sy) {
+                r[0] = mnu; r[1] = mnv; r[2] = mxu; r[3] = mxv; any = 1;
+            }
+        }
+        for (int k = 0; k < 3; k++) memcpy(uvr[i + k], r, sizeof r);
+    }
+    if (!any) return 0;
+    glBindBuffer(GL_ARRAY_BUFFER, uvr_vbo);
+    if (first == 0)   /* the vertex ring started over: orphan this one too */
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(VBO_BYTES / sizeof(gs_vertex)) * 16, NULL, GL_STREAM_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, (ptrdiff_t)first * 16, (GLsizeiptr)n * 16, uvr);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glEnableVertexAttribArray(4);
+    n_edge_batches++;
+    return 1;
 }
 
 void gsgl_draw(const gs_draw_state *st, const gs_vertex *v, u32 n, int same) {
@@ -1238,6 +1300,7 @@ void gsgl_flush(void) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     GLint first = vbo_put(vb, n);
     GLenum mode = st.prim == 1 ? GL_LINES : GL_TRIANGLES;
+    int edges = sprite_edges(&st, n, first);
 
     /* alpha test: pass 1 draws what passes; pass 2 what fails, with AFAIL's masks */
     int two = st.atst != 1 && st.afail != 0;
@@ -1254,6 +1317,7 @@ void gsgl_flush(void) {
         }
         glDrawArrays(mode, first, n);
     }
+    if (edges) { glDisableVertexAttribArray(4); glVertexAttrib4f(4, 1, 1, 0, 0); }
     if (merge) wrap_end(t, cm, wrap, bitmask, bitmask != 0);
     t->dirty = 1; t->clean = 0;
     if (g_dump_presents == 2 && (st.fbp == 0 || st.fbp == 0x700)) {   /* F9 dump: which draw makes pure black pixels */
@@ -1754,6 +1818,7 @@ void gsgl_stats(void) {
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
         (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
+    LOG("gs: %llu flat batches sampled inside their sprites' texels (above 1x)\n", (unsigned long long)n_edge_batches);
     if (fu_tex_on > 0) LOG("gs: As blends from textures: %llu, texel alpha > 0x80 in %llu, sampling a render target %llu, mip levels only %llu (both not checked; mip levels 1+ never checked)\n",
         (unsigned long long)n_as_tex, (unsigned long long)n_as_texhi, (unsigned long long)n_as_target, (unsigned long long)n_as_mipskip);
     if (n_presents) LOG("gs: %llu presents, %llu gaps over 20 ms (%llu after frame 6600, longest %.1f ms there)\n",
@@ -1890,6 +1955,14 @@ int gsgl_init(int show_window, int scale) {
     glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(gs_vertex), (void *)offsetof(gs_vertex, s));
     glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(gs_vertex), (void *)offsetof(gs_vertex, fog));
     for (int i = 0; i < 4; i++) glEnableVertexAttribArray(i);
+    /* attribute 4 (sprite_edges): its own buffer, indexed like vbo; off (a constant "no range") by default */
+    glGenBuffers(1, &uvr_vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, uvr_vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(VBO_BYTES / sizeof(gs_vertex)) * 16, NULL, GL_STREAM_DRAW);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 16, (void *)0);
+    glDisableVertexAttribArray(4);
+    glVertexAttrib4f(4, 1, 1, 0, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
     if (shown) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); swap_now(); }
     gsgl_pump();
     return 1;

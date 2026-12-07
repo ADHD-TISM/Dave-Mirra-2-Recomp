@@ -1109,6 +1109,26 @@ build 13 s. VU_CHECK=1 over 6000 frames: 1,055,681 runs, 0 mismatches; turbo
 7000 frames 31.4-36.7 s vs 37.1-37.3 s before (not slower). EE translation
 takes 3 s (the launcher message said a minute).
 
+## Lines through menus and the sky above 1x (2026-12-07)
+A player reported lines through some menus and the skybox. They appear only
+above 1x (the default is 2x): thin vertical lines where menu sprites meet
+(header corner, menu box, button bar) and a dark row along the top of the
+sky backdrop. The game draws its 2D sprites offset by half a pixel, so at 1x
+every pixel samples a texel centre and the bilinear filter never reaches
+past the sprite's first or last texel. Above 1x the edge pixels fall between
+texels and the filter mixes in the next texel, which for a REPEAT texture is
+the opposite edge (or, for a tiled sprite, the texel after its last one).
+Fix (gs_gl.c sprite_edges): above 1x, each sprite-shaped triangle (flat Q,
+half of a screen-aligned rectangle whose corners sharing x share u and
+corners sharing y share v) gets its texel range in vertex attribute 4 (a
+second buffer, same vertex index), and the shader clamps the sample to half
+a texel inside it. 3D models are not sprite-shaped (the rider has a constant
+Q but fails the shape test) and stay as they were; 1x is byte-identical.
+Woodward route at 2x: the menu seams and the sky's top row are gone, level
+frames otherwise unchanged; about 75,000 batches per route take the path.
+The player also said the game ran at 60 fps on the PS2: it did, and so does
+the recomp (the "High FPS" catalog tag may read as more than that).
+
 ## Black far carts on Woodward's road (2026-12-01)
 The user saw black patches far down Woodward's outdoor road. They were the
 golf carts: far carts drew pure black (0x000000), near ones correctly. Cause:
