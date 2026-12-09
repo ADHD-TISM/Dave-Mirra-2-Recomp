@@ -42,6 +42,10 @@ if [ ! -f $OBJ/rl_achievements_all.o ] || [ -n "$(find $RLA third_party/rl_achie
   $CC $OPT -w -DRC_DISABLE_LUA -I$RLA/include -I$RLA/third_party/rcheevos/include -I$RLA/third_party/rcheevos/src -I$RLA/third_party/cjson \
     -c third_party/rl_achievements_all.c -o $OBJ/rl_achievements_all.o
 fi
+# drop objects whose source is gone (generated files are named by address): the link takes every object
+for o in $OBJ/gen_code_*.o; do
+  n=${o##*/gen_}; [ ! -f "$o" ] || [ -f "gen/${n%.o}.c" ] || rm -f "$o"
+done
 if [ -n "$LINUX" ]; then
   # no exe resources on Linux (the launcher's .desktop entry carries the icon)
   rm -f $OBJ/bmx2_res.o

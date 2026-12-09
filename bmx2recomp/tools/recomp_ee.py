@@ -175,8 +175,11 @@ UNRESOLVED_JR = set()   # jr reg (not ra) with no table found: run through ee_ca
 def analyse(exe, entry, entries):
     f = Func(entry)
     work = [entry]
+    slots = set()      # delay slots, so far reached only through their branch
     while work:
         a = work.pop()
+        # a branch into the delay slot of a jump also runs what follows the slot
+        if a in slots: slots.discard(a); a += 4
         while True:
             if a in f.addrs or not exe.inside(a): break
             w = exe.word(a); i = Insn(a, w)
@@ -198,6 +201,7 @@ def analyse(exe, entry, entries):
             k = kind(i)
             if k is None:
                 a += 4; continue
+            if a + 4 not in f.addrs: slots.add(a + 4)
             f.addrs.add(a + 4)
             if k in ('b', 'bl'):
                 t = btarget(i); f.labels.add(t); work.append(t)
@@ -266,7 +270,7 @@ def discover(exe, extra):
     return funcs
 
 # --- code generation --------------------------------------------------------
-def D(n): return '0' if n == 0 else f'GD({n})'          # 64-bit read
+def D(n): return '0ull' if n == 0 else f'GD({n})'       # 64-bit read (typed zero: `0 << 56` on an int is undefined and clang drops the code)
 def W(n): return '0' if n == 0 else f'GW({n})'          # low 32 bits
 def SX(e): return f'(u64)(s64)(s32)({e})'
 
@@ -510,6 +514,43 @@ def gen_func(exe, f, entries, out):
     if prev is not None: out.append(f'  ee_fallthrough(0x{prev + 4:08x});')
     out.append('}'); out.append('')
 
+# --- output files -------------------------------------------------------------
+# Adding one function must not recompile the whole game, so:
+#  - a function's file depends on its address alone (SHARD bytes of code per file),
+#    so a new function never moves the others to another file;
+#  - each file declares only the functions it calls, not the whole list;
+#  - a file whose text did not change is left alone, with its old time stamp.
+SHARD = 0x4000
+
+def write_changed(path, text):
+    try:
+        with open(path, encoding='utf-8') as f:
+            if f.read() == text: return False
+    except (OSError, UnicodeDecodeError): pass
+    with open(path, 'w', encoding='utf-8') as f: f.write(text)
+    return True
+
+def write_shards(out_dir, stem, include, keys, body):
+    """body(entry) -> lines of C. Returns (files, files written)."""
+    import re
+    shards = {}
+    for e in keys: shards.setdefault(e // SHARD * SHARD, []).append(e)
+    names = set(); wrote = 0
+    for lo, es in sorted(shards.items()):
+        out = []
+        for e in es: out += body(e)
+        text = NL.join(out)
+        decl = sorted(set(re.findall(r'\b([a-z]\w*_[0-9a-f]{8})\((?:void)?\)', text)))
+        head = [f'#include "{include}"', '#if defined(__GNUC__)',
+                '#pragma GCC diagnostic ignored "-Wunused-label"',
+                '#pragma GCC diagnostic ignored "-Wunused-variable"', '#endif']
+        head += [f'void {d}(void);' for d in decl] + ['', '']
+        name = f'{stem}_{lo:08x}.c'; names.add(name)
+        wrote += write_changed(os.path.join(out_dir, name), NL.join(head) + text)
+    for old in os.listdir(out_dir):   # files of an earlier run (or of the old numbered layout) would define functions twice
+        if re.fullmatch(re.escape(stem) + r'_(\d{3}|[0-9a-f]{8})\.c', old) and old not in names: os.remove(os.path.join(out_dir, old))
+    return len(names), wrote
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
@@ -529,28 +570,23 @@ def main():
     os.makedirs(a.out_dir, exist_ok=True)
     hdr = ['/* generated */', '#pragma once', '#include "ee.h"']
     hdr += [f'void f_{e:08x}(void);' for e in keys]
-    open(os.path.join(a.out_dir, 'funcs.h'), 'w').write(NL.join(hdr) + NL)
+    write_changed(os.path.join(a.out_dir, 'funcs.h'), NL.join(hdr) + NL)
     open(os.path.join(a.out_dir, 'entries.txt'), 'w').write(''.join(f'{e:08x}' + NL for e in keys))
-    per = 200; nfiles = 0
-    for n in range(0, len(keys), per):
-        out = ['#include "funcs.h"', '#if defined(__GNUC__)',
-               '#pragma GCC diagnostic ignored "-Wunused-label"',
-               '#pragma GCC diagnostic ignored "-Wunused-variable"', '#endif', '']
-        for e in keys[n:n + per]:
-            n0 = len(out)
-            gen_func(exe, funcs[e], entries, out)
-            if e in a.fullcost: out[n0:] = [l.replace('  CYC(', '  CYCF(') for l in out[n0:]]
-        open(os.path.join(a.out_dir, f'code_{nfiles:03d}.c'), 'w').write(NL.join(out))
-        nfiles += 1
+    def body(e):
+        out = []
+        gen_func(exe, funcs[e], entries, out)
+        if e in a.fullcost: out = [l.replace('  CYC(', '  CYCF(') for l in out]
+        return out
+    nfiles, nwrote = write_shards(a.out_dir, 'code', 'ee.h', keys, body)
     tab = ['#include "funcs.h"', 'const ee_func_entry ee_table[] = {']
     tab += [f'  {{ 0x{e:08x}u, f_{e:08x} }},' for e in keys]
     tab.append('};')
     tab.append(f'const unsigned ee_table_count = {len(keys)};')
     tab.append(f'const u32 ee_entry = 0x{exe.pc0:08x}u;')
-    open(os.path.join(a.out_dir, 'table.c'), 'w').write(NL.join(tab) + NL)
+    write_changed(os.path.join(a.out_dir, 'table.c'), NL.join(tab) + NL)
     ninsn = sum(len(f.addrs) for f in funcs.values())
     njt = sum(len(f.tables) for f in funcs.values())
-    print(f'{len(keys)} functions, {ninsn} insns, {njt} jump tables, {nfiles} files')
+    print(f'{len(keys)} functions, {ninsn} insns, {njt} jump tables, {nfiles} files ({nwrote} changed)')
     open(os.path.join(a.out_dir, 'unresolved_jr.txt'), 'w').write(''.join('%08x' % x + chr(10) for x in sorted(UNRESOLVED_JR)))
     print(f'{len(UNRESOLVED_JR)} jr without a jump table (gen/unresolved_jr.txt)')
 
