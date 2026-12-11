@@ -266,7 +266,7 @@ static void check_window(void) {
     if (!gsgl_init(1, 2)) { CHECK(0, "OpenGL did not start"); return; }
     gsgl_unbind_context();
     CHECK(SDL_GL_GetCurrentContext() == NULL, "window: the first thread kept the OpenGL context");
-    CreateThread(NULL, 0, present_thread, NULL, 0, NULL);
+    CreateThread(NULL, 64 << 20, present_thread, NULL, 0, NULL);
     DWORD t = GetTickCount();
     int n = 0, sized = 0;
     while (!__atomic_load_n(&present_ended, __ATOMIC_ACQUIRE) && GetTickCount() - t < 30000) {
@@ -275,7 +275,7 @@ static void check_window(void) {
         if (n > 20 && !sized) { sized = 1; SDL_SetWindowSize(win, 900, 700); }   /* a resize while the other thread presents */
     }
     n = __atomic_load_n(&presented, __ATOMIC_ACQUIRE);
-    CHECK(present_ended && n == 60, "window: %d of 60 frames presented in 30 s", n);
+    CHECK(__atomic_load_n(&present_ended, __ATOMIC_ACQUIRE) && n == 60, "window: %d of 60 frames presented in 30 s", n);
     int w, h; client_size(&w, &h);
     printf("window: %d frames in %u ms, %d Hz, drawable %dx%d\n", n, GetTickCount() - t, display_hz(), w, h);
 }

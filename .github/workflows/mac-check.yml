@@ -19,7 +19,7 @@ jobs:
         run: |
           sw_vers; uname -m; cc --version; sysctl -n machdep.cpu.brand_string
           brew install sdl2
-          sdl2-config --version
+          sdl2-config --version; brew list --versions sdl2 sdl2-compat sdl3 || true
       - name: Build and run
         run: sh bmx2recomp/tools/port_check.sh
       - name: Program file

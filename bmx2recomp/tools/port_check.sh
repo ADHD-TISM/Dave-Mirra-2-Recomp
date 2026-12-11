@@ -1,10 +1,10 @@
 #!/bin/sh
 # Builds tools/port_check.c with the whole runtime (macOS or Linux; a C compiler and SDL2) and runs its checks.
 # No game code or game data is used.
-# usage: sh tools/port_check.sh [out folder]     (default: build/port_check)
+# usage: sh tools/port_check.sh [folder]     (builds in <folder>/port_check; default: build)
 set -e
 cd "$(dirname "$0")/.."
-OUT=${1:-build/port_check}
+OUT=${1:-build}/port_check
 mkdir -p "$OUT"
 CC=${CC:-cc}
 SDL_CFLAGS=$(sdl2-config --cflags); SDL_LIBS=$(sdl2-config --libs)

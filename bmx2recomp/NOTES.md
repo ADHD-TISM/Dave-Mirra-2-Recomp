@@ -93,7 +93,7 @@ are older snapshots, kept for history.
 
 ## macOS (2026-12-11): started, branch claude/mac
 - Goal: native Apple Silicon (arm64), SDL2 and OpenGL as on Linux, built on the
-  player's Mac. Not playable yet. Done so far: the runtime compiles there.
+  player's Mac. Not playable yet. Done so far: the Apple branches and their test.
 - gs_gl.c takes every GL function from Apple's OpenGL framework (gl3.h), with no
   EGL: a run without a window uses a hidden one.
 - plat_posix.c: macOS has no pthread_condattr_setclock (event waits are relative
@@ -104,7 +104,12 @@ are older snapshots, kept for history.
   data. It runs on Linux too; .github/workflows/mac-check.yml runs it on GitHub's
   Mac (a virtual GPU: a pass there is not proof for a real Mac).
 - Still to do: the window and its events on the process's first thread (Cocoa's
-  rule), Retina, the menu font, the launcher.
+  rule), Retina, the menu font, the launcher; build.sh and the launcher's _flags
+  for arm64 (-ffp-contract=off -fsigned-char, as port_check.sh: clang fuses
+  multiply-adds there otherwise and results differ from x86-64); add main to the
+  workflow's branches when this is merged.
+- Homebrew's sdl2 is sdl2-compat, a layer over SDL3: window behaviour on that Mac
+  is SDL3's.
 
 ## Linux (2026-11-25): builds and runs on x86-64 Linux, Windows unchanged
 - Platform layer: `runtime/plat.h`. On Windows it is `<windows.h>` and
