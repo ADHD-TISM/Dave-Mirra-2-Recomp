@@ -28,6 +28,12 @@ v1.0.0 is the same game and launcher (12) as v0.2.5 plus those checks.
 The RecompLauncher catalog lists the game (checked 2026-12-02, showing v1.0.2).
 v1.0.1 (pads in any XInput slot) and v1.0.2 (SDL3 pads on Windows, Player 1
 setting, black far carts fixed) followed; see the dated sections below.
+v1.0.4 (launcher 14; prepared 2026-12-10): the Codex review fixes and the
+address-sharded recompiler output. Checked as players build it, from git archive:
+v1.0.3 then v1.0.4 over it with the launcher (Windows), and a fresh setup in WSL.
+All 8 Freeride levels, ProQuest, Session, the park editor and the menus ran 12200
+turbo frames each with no missing code. Window fit measured with simulated work
+areas (1366x728, 1280x680, 1024x728, 1920x1040): always inside, 4:3 or 16:9 kept.
 
 ## State (2026-11-24): v0.2.0 published, installs through RecompLauncher
 v0.2.0 (full release, Latest, tag at 2a0c8ad) replaces the launcher window
