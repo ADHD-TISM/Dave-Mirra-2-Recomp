@@ -117,6 +117,7 @@ static __thread fiber *cur_fiber;
  * new fiber's stack holds the same frame with fiber_entry as return address. */
 void plat_fiber_switch(void **save_sp, void *new_sp);
 void plat_fiber_start(void);
+#ifdef __x86_64__
 __asm__(
     ".text\n"
     ".globl plat_fiber_switch\n"
@@ -137,6 +138,39 @@ __asm__(
     "  callq *%r12\n"
     "  ud2\n"
     ".size plat_fiber_start, .-plat_fiber_start\n");
+#elif defined(__aarch64__)
+/* arm64 (AAPCS64): x19-x30, d8-d15 and FPCR (rounding, flush-to-zero). x18 is
+ * the platform's and stays alone. New fiber: x30 = plat_fiber_start, x19 = entry, x20 = fiber. */
+__asm__(
+    ".text\n"
+    ".p2align 2\n"
+    ".globl plat_fiber_switch\n"
+    ".type plat_fiber_switch, %function\n"
+    "plat_fiber_switch:\n"
+    "  sub sp, sp, #176\n"
+    "  stp x19, x20, [sp, #0]\n  stp x21, x22, [sp, #16]\n  stp x23, x24, [sp, #32]\n"
+    "  stp x25, x26, [sp, #48]\n  stp x27, x28, [sp, #64]\n  stp x29, x30, [sp, #80]\n"
+    "  stp d8, d9, [sp, #96]\n  stp d10, d11, [sp, #112]\n  stp d12, d13, [sp, #128]\n  stp d14, d15, [sp, #144]\n"
+    "  mrs x9, fpcr\n  str x9, [sp, #160]\n"
+    "  mov x9, sp\n  str x9, [x0]\n"
+    "  mov sp, x1\n"
+    "  ldr x9, [sp, #160]\n  msr fpcr, x9\n"
+    "  ldp x19, x20, [sp, #0]\n  ldp x21, x22, [sp, #16]\n  ldp x23, x24, [sp, #32]\n"
+    "  ldp x25, x26, [sp, #48]\n  ldp x27, x28, [sp, #64]\n  ldp x29, x30, [sp, #80]\n"
+    "  ldp d8, d9, [sp, #96]\n  ldp d10, d11, [sp, #112]\n  ldp d12, d13, [sp, #128]\n  ldp d14, d15, [sp, #144]\n"
+    "  add sp, sp, #176\n"
+    "  ret\n"
+    ".size plat_fiber_switch, .-plat_fiber_switch\n"
+    ".globl plat_fiber_start\n"
+    ".type plat_fiber_start, %function\n"
+    "plat_fiber_start:\n"
+    "  mov x0, x20\n"
+    "  blr x19\n"
+    "  brk #1\n"
+    ".size plat_fiber_start, .-plat_fiber_start\n");
+#else
+#error "no fiber switch for this processor"
+#endif
 
 static void fiber_entry(fiber *f) {
     f->fn(f->arg);
@@ -166,6 +200,7 @@ void *CreateFiberEx(size_t commit, size_t reserve, DWORD flags, LPFIBER_START_RO
     f->size = size + page; f->fn = fn; f->arg = arg;
     uintptr_t top = ((uintptr_t)f->stack + f->size) & ~(uintptr_t)15;
     uint64_t *s = (uint64_t *)top;
+#ifdef __x86_64__
     *--s = (uint64_t)(uintptr_t)plat_fiber_start;   /* after its ret rsp = top: the call in it is 16-byte aligned */
     *--s = 0;                                   /* rbp */
     *--s = 0;                                   /* rbx */
@@ -175,6 +210,13 @@ void *CreateFiberEx(size_t commit, size_t reserve, DWORD flags, LPFIBER_START_RO
     *--s = 0;                                   /* r15 */
     uint32_t csr = _mm_getcsr(); uint16_t cw; __asm__ volatile("fnstcw %0" : "=m"(cw));
     *--s = (uint64_t)csr | (uint64_t)cw << 32;  /* the creator's FP modes */
+#else
+    s -= 176 / 8;                               /* plat_fiber_switch's frame; the mapping is zeroed */
+    s[0] = (uint64_t)(uintptr_t)fiber_entry;    /* x19 */
+    s[1] = (uint64_t)(uintptr_t)f;              /* x20 */
+    s[11] = (uint64_t)(uintptr_t)plat_fiber_start;   /* x30 */
+    __asm__ volatile("mrs %0, fpcr" : "=r"(s[20]));   /* the creator's FP modes */
+#endif
     f->sp = s;
     return f;
 }

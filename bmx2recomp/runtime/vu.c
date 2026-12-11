@@ -11,7 +11,11 @@
  * packet at once on path 1. VU0 uses the EE's COP2 registers. */
 #include "rt.h"
 #include <math.h>
+#ifdef __aarch64__
+#include "sse_neon.h"
+#else
 #include <emmintrin.h>
+#endif
 #include <stdlib.h>
 
 void gif_transfer(const u8 *qw, u32 nqw, int path);
