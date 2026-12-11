@@ -19,6 +19,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#elif defined(__APPLE__)
+/* macOS: SDL2 window + OpenGL 3.3 core context (the driver gives 4.1); every GL function comes from the OpenGL framework */
+#define GL_SILENCE_DEPRECATION
+#include "plat.h"
+#include <OpenGL/gl3.h>
+#include <SDL.h>
 #else
 /* Linux: SDL2 window + OpenGL 3.3 core context (GLX or EGL, SDL's choice); GL 1.1 from libGL */
 #include "plat.h"
@@ -35,7 +41,11 @@
 #include "rt.h"
 #include "gs.h"
 #include "config.h"
+#if defined(__x86_64__)
 #include <x86intrin.h>
+#else   /* arm64: the generic timer stands in for the cycle counter (shares of the frame in the statistics) */
+static inline u64 __rdtsc(void) { u64 t; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t)); return t; }
+#endif
 #include <math.h>
 
 #ifndef APIENTRY
@@ -69,6 +79,9 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_STREAM_DRAW 0x88E0
 #define GL_DEPTH_COMPONENT 0x1902
 
+#ifdef __APPLE__
+#define GLF(X)   /* declared by gl3.h and linked: nothing to load */
+#else
 #define GLF(X) \
     X(GLuint, glCreateShader, (GLenum)) \
     X(void, glShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *)) \
@@ -116,6 +129,7 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glBeginQuery, (GLenum, GLuint)) \
     X(void, glEndQuery, (GLenum)) \
     X(void, glGetQueryObjectui64v, (GLuint, GLenum, unsigned long long *))
+#endif
 #define X(r, n, a) static r (APIENTRY *n) a;
 GLF(X)
 #undef X
@@ -319,6 +333,7 @@ static void client_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
 static void swap_now(void) { SDL_GL_SwapWindow(win); }
 static BOOL sdl_swap_interval(int i) { return SDL_GL_SetSwapInterval(i) == 0; }
 
+#ifndef __APPLE__
 /* No display and no window: EGL straight on the GPU (Mesa's surfaceless platform,
  * else the default display), no surface; presents end before the swap (!shown). */
 static EGLDisplay egl_dpy; static EGLContext egl_ctx;
@@ -344,6 +359,7 @@ static int egl_headless_init(void) {
 }
 static void *gl_proc(const char *n) { return egl_ctx ? (void *)eglGetProcAddress(n) : SDL_GL_GetProcAddress(n); }
 #define GL_PROC(n) gl_proc(n)
+#endif
 #endif
 
 /* ---- GL objects -------------------------------------------------------------- */
@@ -1857,11 +1873,18 @@ void gsgl_unbind_context(void) { wglMakeCurrent(NULL, NULL); }
 void gsgl_bind_context(void) { if (!wglMakeCurrent(dc, glrc)) LOG("gs: cannot make the GL context current on the graphics thread\n"); }
 #else
 void gsgl_unbind_context(void) {
+#ifndef __APPLE__
     if (egl_ctx) eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    else SDL_GL_MakeCurrent(win, NULL);
+    else
+#endif
+    SDL_GL_MakeCurrent(win, NULL);
 }
 void gsgl_bind_context(void) {
+#ifndef __APPLE__
     if (egl_ctx ? !eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_ctx) : SDL_GL_MakeCurrent(win, glctx) != 0)
+#else
+    if (SDL_GL_MakeCurrent(win, glctx) != 0)
+#endif
         LOG("gs: cannot make the GL context current on the graphics thread\n");
 }
 #endif
@@ -1901,11 +1924,14 @@ int gsgl_init(int show_window, int scale) {
     if (getenv("GS_SHOT_TO")) shot_to = strtoull(getenv("GS_SHOT_TO"), 0, 10);
 
 #ifndef _WIN32
+#ifndef __APPLE__   /* macOS has no EGL: a run without a window uses a hidden one */
     /* a run without a window (--no-window) and without a display (ssh, CI): an EGL context with no surface */
     if (!shown && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
         if (SDL_Init(SDL_INIT_EVENTS)) LOG("gs: SDL events: %s\n", SDL_GetError());
         if (!egl_headless_init()) return 0;
-    } else {
+    } else
+#endif
+    {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { LOG("gs: SDL video: %s\n", SDL_GetError()); return 0; }
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)) LOG("gs: no gamepads (%s)\n", SDL_GetError());
     int ww = g_cfg.window_w ? g_cfg.window_w : 1280, wh = g_cfg.window_h ? g_cfg.window_h : (g_cfg.widescreen ? 720 : 960);

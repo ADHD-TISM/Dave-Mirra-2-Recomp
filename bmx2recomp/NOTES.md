@@ -91,6 +91,21 @@ laptops"). After v0.1.8: bmx2.exe gets the game's icon and name (see "Exe
 icon and name"). Next: playtest (see "Next step"). The State sections below
 are older snapshots, kept for history.
 
+## macOS (2026-12-11): started, branch claude/mac
+- Goal: native Apple Silicon (arm64), SDL2 and OpenGL as on Linux, built on the
+  player's Mac. Not playable yet. Done so far: the runtime compiles there.
+- gs_gl.c takes every GL function from Apple's OpenGL framework (gl3.h), with no
+  EGL: a run without a window uses a hidden one.
+- plat_posix.c: macOS has no pthread_condattr_setclock (event waits are relative
+  there) and no pthread_getcpuclockid (debug statistics show 0).
+- tools/port_check.sh builds tools/port_check.c with the whole runtime and tests
+  the thread switch, the events, the VU's vector arithmetic, and gs_gl.c's
+  shaders, blending, depth, colour wrap, textures and presents. No game code or
+  data. It runs on Linux too; .github/workflows/mac-check.yml runs it on GitHub's
+  Mac (a virtual GPU: a pass there is not proof for a real Mac).
+- Still to do: the window and its events on the process's first thread (Cocoa's
+  rule), Retina, the menu font, the launcher.
+
 ## Linux (2026-11-25): builds and runs on x86-64 Linux, Windows unchanged
 - Platform layer: `runtime/plat.h`. On Windows it is `<windows.h>` and
   nothing else, so the Windows code paths are the same as before. On Linux it

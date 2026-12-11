@@ -1,0 +1,30 @@
+# The Mac port's first check: our own source compiles for Apple Silicon, and tools/port_check.c passes there.
+# No game code or game data is in this repository, and none is used here.
+name: Mac check
+on:
+  push:
+    branches: [claude/mac]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System
+        run: |
+          sw_vers; uname -m; cc --version; sysctl -n machdep.cpu.brand_string
+          brew install sdl2
+          sdl2-config --version
+      - name: Build and run
+        run: sh bmx2recomp/tools/port_check.sh
+      - name: Program file
+        if: always()
+        run: |
+          P=bmx2recomp/build/port_check/port_check
+          [ -f "$P" ] || exit 0
+          file "$P"; otool -L "$P"; codesign -dv "$P" 2>&1

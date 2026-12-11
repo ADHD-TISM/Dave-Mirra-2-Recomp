@@ -1,4 +1,4 @@
-/* Linux: the Win32 subset of plat.h on POSIX (time, threads, events, fibers,
+/* Linux and macOS: the Win32 subset of plat.h on POSIX (time, threads, events, fibers,
  * memory, paths). Nothing here on Windows. */
 #ifndef _WIN32
 #define _GNU_SOURCE
@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <time.h>
 #include <sys/mman.h>
+#ifndef MAP_STACK
+#define MAP_STACK 0   /* macOS: no such flag, none needed */
+#endif
 
 /* ---- time ------------------------------------------------------------------ */
 static long long now_ns(void) {
@@ -40,10 +43,14 @@ HANDLE GetCurrentThread(void) {
     static __thread thread_h self; self.t = pthread_self(); return &self;
 }
 BOOL QueryThreadCycleTime(HANDLE t, ULONG64 *ns) {
+#ifdef __APPLE__
+    (void)t; *ns = 0; return FALSE;   /* no pthread_getcpuclockid: the debug statistics show 0 */
+#else
     clockid_t c; struct timespec ts;
     if (!t || pthread_getcpuclockid(((thread_h *)t)->t, &c) || clock_gettime(c, &ts)) { *ns = 0; return FALSE; }
     *ns = (ULONG64)ts.tv_sec * 1000000000ull + (ULONG64)ts.tv_nsec;
     return TRUE;
+#endif
 }
 
 /* ---- auto-reset events ------------------------------------------------------- */
@@ -54,7 +61,9 @@ HANDLE CreateEventA(void *attr, BOOL manual, BOOL initial, const char *name) {
     if (!e) return NULL;
     pthread_mutex_init(&e->m, NULL);
     pthread_condattr_t ca; pthread_condattr_init(&ca);
+#ifndef __APPLE__   /* macOS has no such call: its waits below are relative */
     pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+#endif
     pthread_cond_init(&e->c, &ca);
     pthread_condattr_destroy(&ca);
     e->set = initial != 0;
@@ -75,7 +84,19 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
     }
     pthread_mutex_lock(&e->m);
     while (!e->set) {
-        int r = ms == INFINITE ? pthread_cond_wait(&e->c, &e->m) : pthread_cond_timedwait(&e->c, &e->m, &until);
+        int r;
+        if (ms == INFINITE) r = pthread_cond_wait(&e->c, &e->m);
+        else {
+#ifdef __APPLE__
+            struct timespec now, left; clock_gettime(CLOCK_MONOTONIC, &now);
+            left.tv_sec = until.tv_sec - now.tv_sec; left.tv_nsec = until.tv_nsec - now.tv_nsec;
+            if (left.tv_nsec < 0) { left.tv_sec--; left.tv_nsec += 1000000000l; }
+            if (left.tv_sec < 0) break;   /* the time is over */
+            r = pthread_cond_timedwait_relative_np(&e->c, &e->m, &left);
+#else
+            r = pthread_cond_timedwait(&e->c, &e->m, &until);
+#endif
+        }
         if (r == ETIMEDOUT) break;
     }
     int got = e->set; e->set = 0;

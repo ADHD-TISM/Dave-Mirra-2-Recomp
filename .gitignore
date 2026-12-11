@@ -4,6 +4,11 @@
 /*
 !/.gitignore
 !/.gitattributes
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/*.yml
 !/LICENSE
 !/README.md
 !/recomplauncher.json
