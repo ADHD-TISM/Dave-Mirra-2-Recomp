@@ -141,12 +141,17 @@ __asm__(
 #elif defined(__aarch64__)
 /* arm64 (AAPCS64): x19-x30, d8-d15 and FPCR (rounding, flush-to-zero). x18 is
  * the platform's and stays alone. New fiber: x30 = plat_fiber_start, x19 = entry, x20 = fiber. */
+#ifdef __APPLE__   /* Mach-O: C names get an underscore, and there are no symbol types or sizes */
+#define ASM_FUNC(f) ".globl _" f "\n_" f ":\n"
+#define ASM_END(f) ""
+#else
+#define ASM_FUNC(f) ".globl " f "\n.type " f ", %function\n" f ":\n"
+#define ASM_END(f) ".size " f ", .-" f "\n"
+#endif
 __asm__(
     ".text\n"
     ".p2align 2\n"
-    ".globl plat_fiber_switch\n"
-    ".type plat_fiber_switch, %function\n"
-    "plat_fiber_switch:\n"
+    ASM_FUNC("plat_fiber_switch")
     "  sub sp, sp, #176\n"
     "  stp x19, x20, [sp, #0]\n  stp x21, x22, [sp, #16]\n  stp x23, x24, [sp, #32]\n"
     "  stp x25, x26, [sp, #48]\n  stp x27, x28, [sp, #64]\n  stp x29, x30, [sp, #80]\n"
@@ -160,14 +165,12 @@ __asm__(
     "  ldp d8, d9, [sp, #96]\n  ldp d10, d11, [sp, #112]\n  ldp d12, d13, [sp, #128]\n  ldp d14, d15, [sp, #144]\n"
     "  add sp, sp, #176\n"
     "  ret\n"
-    ".size plat_fiber_switch, .-plat_fiber_switch\n"
-    ".globl plat_fiber_start\n"
-    ".type plat_fiber_start, %function\n"
-    "plat_fiber_start:\n"
+    ASM_END("plat_fiber_switch")
+    ASM_FUNC("plat_fiber_start")
     "  mov x0, x20\n"
     "  blr x19\n"
     "  brk #1\n"
-    ".size plat_fiber_start, .-plat_fiber_start\n");
+    ASM_END("plat_fiber_start"));
 #else
 #error "no fiber switch for this processor"
 #endif
