@@ -345,6 +345,37 @@ static HWAVEOUT wo;
 static WAVEHDR hdr[NWBUF];
 static u32 wbuf[NWBUF][WBUF];
 static HANDLE wev;
+static DWORD wfail_tick; static int wfail;   /* waveOutWrite is failing: 1, and when the device was last (re)opened */
+
+static int wave_open(void) {
+    WAVEFORMATEX f = { WAVE_FORMAT_PCM, 2, RATE, RATE * 4, 4, 16, 0 };
+    if (waveOutOpen(&wo, WAVE_MAPPER, &f, (DWORD_PTR)wev, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) { wo = 0; return 0; }
+    for (int k = 0; k < NWBUF; k++) {
+        memset(&hdr[k], 0, sizeof hdr[k]);
+        hdr[k].lpData = (LPSTR)wbuf[k]; hdr[k].dwBufferLength = WBUF * 4;
+        waveOutPrepareHeader(wo, &hdr[k], sizeof hdr[k]);
+        hdr[k].dwFlags |= WHDR_DONE;
+    }
+    return 1;
+}
+
+/* a buffer was refused (the device went away, or the driver is out of memory). The next pass tries again;
+   after a second of refusals, and once a second from then on, the output is closed and opened again. */
+static void wave_failed(MMRESULT e) {
+    DWORD t = GetTickCount();
+    if (!wfail) { wfail = 1; wfail_tick = t; LOG("spu2: audio output refused a buffer (error %u): trying again\n", (unsigned)e); return; }
+    if (t - wfail_tick < 1000) return;
+    wfail_tick = t;
+    if (wo) {
+        waveOutReset(wo);
+        for (int k = 0; k < NWBUF; k++) {
+            waveOutUnprepareHeader(wo, &hdr[k], sizeof hdr[k]);
+            hdr[k].dwFlags = WHDR_DONE;   /* free, even if the lost device never gave it back */
+        }
+        waveOutClose(wo);
+    }
+    wave_open();   /* still no device: wo = 0, every buffer refused, tried again in a second */
+}
 
 /* Buffers carry whatever is ready (256..WBUF frames). Silence is queued only
  * when fewer than two buffers are still playing, i.e. the device would
@@ -358,13 +389,14 @@ static DWORD WINAPI audio_thread(void *p) {
         for (int k = 0; k < NWBUF; k++) if (!(hdr[k].dwFlags & WHDR_DONE)) pending++;
         for (int k = 0; k < NWBUF; k++) {
             if (!(hdr[k].dwFlags & WHDR_DONE)) continue;
-            u32 avail = wr - rd, n = avail < WBUF ? avail : WBUF;
+            if (wfail && wr - rd > 2 * WBUF) rd = wr - 2 * WBUF;   /* refused for a while: no old sound when it returns */
+            u32 avail = wr - rd, n = avail < WBUF ? avail : WBUF, next = rd;
             if (n < MINF) {
                 if (pending >= 2) break;                       /* still playing: wait for more */
                 memset(wbuf[k], 0, MINF * 4); n = 0;           /* about to run dry: a little silence */
                 hdr[k].dwBufferLength = MINF * 4;
                 extern volatile int g_menu_open;
-                if (g_frame > 120 && !g_menu_open) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
+                if (g_frame > 120 && !g_menu_open && !wfail) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
             } else {
                 /* With vsync on the game runs at 60.00 Hz instead of 59.94, so it
                  * mixes 48048 frames a second for a 48000 device.
@@ -374,11 +406,18 @@ static DWORD WINAPI audio_thread(void *p) {
                     if (drop && i && (i & 255) == 0 && src + 1 < avail) { src++; n_spu_dropped++; }
                     wbuf[k][i] = ring[(r0 + src) & (RING - 1)];
                 }
-                rd = r0 + src;
+                next = r0 + src;
                 hdr[k].dwBufferLength = n * 4;
             }
             hdr[k].dwFlags &= ~WHDR_DONE;
-            waveOutWrite(wo, &hdr[k], sizeof hdr[k]);
+            MMRESULT e = waveOutWrite(wo, &hdr[k], sizeof hdr[k]);
+            if (e != MMSYSERR_NOERROR) {   /* not queued: the buffer stays free and its sound stays in the ring */
+                hdr[k].dwFlags |= WHDR_DONE;
+                wave_failed(e);
+                break;
+            }
+            if (wfail) { wfail = 0; LOG("spu2: audio output works again\n"); }
+            rd = next;
             pending++;
         }
     }
@@ -389,16 +428,8 @@ void spu2_init(void) {
     const char *w = getenv("SPU_WAV");
     if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
     if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
-    WAVEFORMATEX f = { WAVE_FORMAT_PCM, 2, RATE, RATE * 4, 4, 16, 0 };
     wev = CreateEventA(NULL, FALSE, FALSE, NULL);
-    if (waveOutOpen(&wo, WAVE_MAPPER, &f, (DWORD_PTR)wev, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
-        LOG("spu2: cannot open audio output\n"); wo = 0; return;
-    }
-    for (int k = 0; k < NWBUF; k++) {
-        hdr[k].lpData = (LPSTR)wbuf[k]; hdr[k].dwBufferLength = WBUF * 4;
-        waveOutPrepareHeader(wo, &hdr[k], sizeof hdr[k]);
-        hdr[k].dwFlags |= WHDR_DONE;
-    }
+    if (!wave_open()) { LOG("spu2: cannot open audio output\n"); return; }
     CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
     SetEvent(wev);
     LOG("spu2: audio out 48 kHz stereo (waveOut, %d x %d frames)\n", NWBUF, WBUF);

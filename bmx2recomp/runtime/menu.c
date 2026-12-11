@@ -261,7 +261,7 @@ static int pad_actions(int *out, int max) {
     if (now & XB_LEFT && n < max) out[n++] = A_LEFT;
     if (now & XB_RIGHT && n < max) out[n++] = A_RIGHT;
     if (now & XB_A && n < max) out[n++] = A_OK;
-    if ((now & XB_B || ((b & (XB_BACK | XB_START)) == (XB_BACK | XB_START) && now & (XB_BACK | XB_START))) && n < max) out[n++] = A_BACK;
+    if (now & (XB_B | PAD_MENU_CHORD) && n < max) out[n++] = A_BACK;
     return n;
 }
 
@@ -306,9 +306,11 @@ static void run_menu(void) {
     g_menu_visible = 1;
     pad_prev = pad_menu_buttons();          /* the buttons that opened it are not presses */
     LOG("menu: opened at frame %llu\n", (unsigned long long)g_frame);
-    int done = 0;
+    int done = 0; DWORD stop_at = GetTickCount();
     while (!done) {
         gsgl_pump();
+        /* a motor stop a pad refused is sent again once a second (pad_vsync does not run while paused) */
+        if (GetTickCount() - stop_at >= 1000) { stop_at = GetTickCount(); pad_rumble_stop(); }
         int act[24], n = 0;
         for (int k = 0; k < nkeys && n < 24; k++) act[n++] = keyq[k];
         nkeys = 0;
@@ -376,11 +378,11 @@ void menu_vsync(void) {
     if (g_turbo_cli || !gsgl_window_shown()) return;
     int b = pad_menu_buttons();
     static int combo_prev;
-    int combo = (b & (XB_BACK | XB_START)) == (XB_BACK | XB_START);
+    int combo = (b & PAD_MENU_CHORD) != 0;
     if (combo && !combo_prev) open_request = 1;
     combo_prev = combo;
     if (!open_request) return;
     open_request = 0;
     run_menu();
-    combo_prev = (pad_menu_buttons() & (XB_BACK | XB_START)) == (XB_BACK | XB_START);
+    combo_prev = (pad_menu_buttons() & PAD_MENU_CHORD) != 0;
 }

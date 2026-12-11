@@ -189,7 +189,9 @@ static void rumble_stop_all(void) {
 
 /* menu.c: the raw XInput buttons of the first two pads (the menu reads them even
    with gamepad = 0 while it is open, so a pad can always leave it), and a stop
-   for the motors while the game is paused */
+   for the motors while the game is paused. Both pads' buttons are merged, so Back
+   and Start held on one pad is its own bit (PAD_MENU_CHORD): one player's Back with
+   the other's Start is not the pause chord */
 int pad_menu_buttons(void) {
     extern volatile int g_menu_open;
     if (!xi_tried) xi_load();
@@ -220,7 +222,10 @@ int pad_menu_buttons(void) {
            while waiting, 1 s from the failure, so the 49.7-day tick wrap cannot block it) */
         if (g_menu_open ? waiting[s] && (int)(t - retry_at[s]) < 0 : !xi_present[s]) continue;
         xi_state x;
-        if (xi_get((DWORD)s, &x) == 0) { b |= x.g.buttons; waiting[s] = 0; }
+        if (xi_get((DWORD)s, &x) == 0) {
+            b |= x.g.buttons; waiting[s] = 0;
+            if ((x.g.buttons & 0x0030) == 0x0030) b |= PAD_MENU_CHORD;   /* Start + Back */
+        }
         else { waiting[s] = 1; retry_at[s] = t + 1000; }
     }
     return b;
@@ -322,9 +327,10 @@ static int read_host(int port, pad_in *p) {
     for (int i = 0; i < nscripts[port]; i++) if (scripts[port][i].frame <= g_frame) p->buttons = scripts[port][i].buttons;
     int s = player_slot(port);
     if (port == 1) {
-        int connected = nscripts[1] > 0;
-        if (s >= 0 && xs_ok[s]) { gamepad_in(p, &xs[s]); connected = 1; }
-        return connected;
+        /* plugged in while the slot is kept (scan_pads): one missed read (a wireless
+           blip) is a frame without input, as for player 1, not an unplug */
+        if (s >= 0 && xs_ok[s]) gamepad_in(p, &xs[s]);
+        return s >= 0 || nscripts[1] > 0;
     }
 
     extern int gsgl_has_focus(void);

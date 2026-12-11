@@ -1544,6 +1544,29 @@ programs ran (another game, many Dave Mirra 1 runs, YouTube). Findings:
    to_vertex 7%, clut_load 6%, texture_from_memory 6%, vertex_kick 5% of
    its samples, about 47% of them waiting (ring_next, ntdll).
 
+## Codex leftovers (2026-12-10)
+Five more findings of the Codex review, each tested against the old code with a
+simulated fault (scratch copies of pad.c, menu.c, spu2.c and kernel.c):
+- Pause chord: pad_menu_buttons merges both pads, so it sets PAD_MENU_CHORD only
+  when one pad holds Back and Start itself.
+- Player 2 stays plugged in while its slot is kept: one missed read gives neutral
+  input for that frame (as player 1), three in a row still unplug it.
+- A refused SDL rumble call reaches pad.c, which tries again once a second, also
+  in the pause menu. Not tested with a real pad that refuses.
+  Linux: SDL 2.0.20 remembers a refused value, so the retried stop never reaches
+  the pad there (newer SDL2 and SDL3 do not).
+- waveOut: a refused buffer stays free and its sound stays in the ring. After a
+  second of refusals the output is closed and opened again, once a second. Old
+  sound is cut to 2 buffers on return. Tested: 3.5 s of refusals, then sound again.
+- DeleteThread frees the host fiber (the game deletes thread 4 after each boot
+  movie: 32 MB of address space each). Not while running on it (idle after
+  ExitThread): that one still leaks.
+Left alone: cdvdman read errors (the game gets zeros and no error; what it does
+with one is unknown), and the launcher ones (two setups in one folder, a moved
+tag, Linux update-launcher, the watcher not starting), the 5th controller, the F9
+palette variants. sprite_edges skipping a batch by its first triangle happens in
+rides; the sample logged used nearest filtering, so no line is expected.
+
 ## In-game menu (2026-11-22)
 Esc, or Back+Start on a gamepad, pauses the game and shows a menu over the
 picture: Resume; Display (widescreen, picture shape, filter, fullscreen,

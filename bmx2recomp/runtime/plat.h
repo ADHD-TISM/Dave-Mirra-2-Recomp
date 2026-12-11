@@ -148,7 +148,8 @@ typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } plat_xi_game
 typedef struct { DWORD packet; plat_xi_gamepad g; } plat_xi_state;
 typedef struct { WORD left, right; } plat_xi_vibration;
 DWORD plat_xinput_get(DWORD idx, plat_xi_state *s);         /* 0 = a pad is there */
-DWORD plat_xinput_set(DWORD idx, plat_xi_vibration *v);
+DWORD plat_xinput_set(DWORD idx, plat_xi_vibration *v);    /* 0 = delivered */
+#define PAD_MENU_CHORD 0x10000   /* pad_menu_buttons (pad.c): one pad holds Back and Start, the pause chord */
 #ifdef _WIN32
 int plat_sdlpad_open(char *why, int n);   /* 1: SDL3.dll loaded, plat_xinput_* read SDL; else why says why not */
 void plat_sdlpad_pump(void);              /* once per vblank: SDL's events (pads connecting and going) */

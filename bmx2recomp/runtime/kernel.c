@@ -382,7 +382,15 @@ void ee_syscall(u32 pc) {
         t->gp = mr32(p + 16); t->prio = t->init_prio = mr32(p + 20); t->attr = mr32(p + 28); t->option = mr32(p + 32);
         if (g_log_sys) LOG("kernel: CreateThread %d entry=%08x stack=%08x+%x prio=%d\n", i, t->entry, t->stack, t->stack_size, t->prio);
         ret(i); return; }
-    case 0x21: if (A0 > 1 && A0 < MAXT && th[A0].status == TS_DORMANT) { th[A0].used = 0; ret(0); } else ret(-1); return;
+    case 0x21:   /* DeleteThread */
+        if (A0 > 1 && A0 < MAXT && th[A0].status == TS_DORMANT) {
+            thread_t *t = &th[A0];
+            /* its host stack (32 MB reserved) goes too: the game deletes a thread after every movie. Not while we
+               run on it: a thread that exited idles on its own fiber until another one is ready (schedule) */
+            if (t->fiber && (int)A0 != cur) { DeleteFiber(t->fiber); t->fiber = 0; }
+            t->used = 0; ret(0);
+        } else ret(-1);
+        return;
     case 0x22: {   /* StartThread(id, arg) */
         int i = A0; if (i <= 0 || i >= MAXT || !th[i].used) { ret(-1); return; }
         thread_t *t = &th[i];
