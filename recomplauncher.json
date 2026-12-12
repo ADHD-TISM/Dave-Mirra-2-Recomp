@@ -37,6 +37,15 @@
         "required": true,
         "os": ["linux"],
         "args": ["--accept-downloads"]
+      },
+      {
+        "id": "android",
+        "label": "Also make the Android game file",
+        "note": "A 700 MB zip in the game's folder (Logs opens it) for the Android app. It holds your game: never share it. Linux needs clang and lld.",
+        "os": ["windows", "linux"],
+        "default": false,
+        "required": false,
+        "args": ["--android-pack"]
       }
     ]
   },

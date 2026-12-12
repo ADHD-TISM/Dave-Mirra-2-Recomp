@@ -19,6 +19,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#elif defined(__ANDROID__)
+/* Android: OpenGL ES 3.2, EGL on the app's surface; the shaders are the desktop ones with compile()'s prefix */
+#include "plat.h"
+#include <EGL/egl.h>
+#include <GLES3/gl32.h>
+#include <GLES2/gl2ext.h>
+#include <android/native_window.h>
 #else
 /* Linux: SDL2 window + OpenGL 3.3 core context (GLX or EGL, SDL's choice); GL 1.1 from libGL */
 #include "plat.h"
@@ -35,12 +42,27 @@
 #include "rt.h"
 #include "gs.h"
 #include "config.h"
+#ifdef __x86_64__
 #include <x86intrin.h>
+#else
+static inline u64 __rdtsc(void) { u64 t; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t)); return t; }   /* the timing logs' clock */
+#endif
 #include <math.h>
 
 #ifndef APIENTRY
 #define APIENTRY
 #endif
+#ifdef __ANDROID__
+#define GL_SRC1_COLOR 0x88F9
+#define glClearDepth(d) glClearDepthf((GLfloat)(d))
+/* only the two uses in this file: a pixel-pack read, and a debug check that ES cannot do */
+static GLsizeiptr pack_bytes;
+#define glMapBuffer(t, a) glMapBufferRange((t), 0, pack_bytes, GL_MAP_READ_BIT)
+#define glGetTexImage(t, l, f, y, p) ((void)(p))
+static PFNGLGETQUERYOBJECTUI64VEXTPROC glGetQueryObjectui64v_;   /* GS_FRAME_TIMES: EXT_disjoint_timer_query */
+#define glGetQueryObjectui64v(q, n, p) glGetQueryObjectui64v_((q), (n), (GLuint64 *)(p))
+#define GLF(X)
+#else
 typedef char GLchar;
 typedef ptrdiff_t GLsizeiptr;
 #define GL_RGBA32F 0x8814
@@ -119,6 +141,11 @@ typedef ptrdiff_t GLsizeiptr;
 #define X(r, n, a) static r (APIENTRY *n) a;
 GLF(X)
 #undef X
+#endif
+/* 1: GL_EXT_shader_framebuffer_fetch, 2: GL_ARM_shader_framebuffer_fetch: the draw shader reads the
+ * pixel it draws over and blends by itself (phone GPUs without dual-source blending; it also does
+ * colour wrap and FBMSK bits, so wrap_begin/wrap_end are not used). 0: dual-source blending. */
+static int g_fbfetch;
 
 /* A laptop with two graphics chips runs a program on the integrated one unless
  * the program asks for the other. These exported variables are the drivers'
@@ -256,6 +283,125 @@ void gsgl_pump(void) {
 static void client_size(int *w, int *h) { RECT cr; GetClientRect(wnd, &cr); *w = cr.right; *h = cr.bottom; }
 static void swap_now(void) { SwapBuffers(dc); }
 #define GL_PROC(n) wglGetProcAddress(n)
+#elif defined(__ANDROID__)
+/* ---- surface on Android: EGL -------------------------------------------------- */
+int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
+ANativeWindow *g_android_window;   /* set by the app (android/app/jni.c) before the game starts */
+int g_android_hz = 60;             /* the display's refresh rate, from the app */
+static EGLDisplay egl_dpy; static EGLContext egl_ctx; static EGLSurface egl_surf, egl_pbuf; static EGLConfig egl_cfg;
+static int is_full = 1;
+static volatile int vsync_recheck, scale_req;
+/* The app's surface comes and goes (home button, screen off). The app hands each change
+ * over with gsgl_android_surface; the thread that owns the context takes it at the start of
+ * its next present (surf_service), drawing to a small off-screen surface while there is none.
+ * The app waits for a lost surface to be let go: Android requires that before it returns. */
+#include <pthread.h>
+static pthread_mutex_t surf_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t surf_cond = PTHREAD_COND_INITIALIZER;
+static ANativeWindow *surf_want;
+static volatile unsigned surf_req, surf_ack;
+static int egl_up;   /* egl_start done: presents serve the requests */
+void gsgl_android_surface(ANativeWindow *w) {   /* the app's UI thread; w: a reference the game takes over, or NULL */
+    pthread_mutex_lock(&surf_lock);
+    if (surf_want) ANativeWindow_release(surf_want);   /* one not yet taken */
+    surf_want = w;
+    unsigned r = __atomic_add_fetch(&surf_req, 1, __ATOMIC_ACQ_REL);
+    if (!w && egl_up) {
+        struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 2;
+        while ((int)(__atomic_load_n(&surf_ack, __ATOMIC_ACQUIRE) - r) < 0)   /* a later request taken also covers this one */
+            if (pthread_cond_timedwait(&surf_cond, &surf_lock, &t)) { LOG("gs: the surface went before the game let it go\n"); break; }
+    }
+    pthread_mutex_unlock(&surf_lock);
+}
+static void surf_service(void) {   /* the context's thread */
+    unsigned r = __atomic_load_n(&surf_req, __ATOMIC_ACQUIRE);
+    if (r == __atomic_load_n(&surf_ack, __ATOMIC_ACQUIRE)) return;
+    pthread_mutex_lock(&surf_lock);   /* only to take the request: the EGL work runs outside the lock */
+    r = surf_req;
+    ANativeWindow *w = surf_want; surf_want = NULL;
+    pthread_mutex_unlock(&surf_lock);
+    eglMakeCurrent(egl_dpy, egl_pbuf, egl_pbuf, egl_ctx);
+    if (egl_surf != egl_pbuf) eglDestroySurface(egl_dpy, egl_surf);
+    egl_surf = egl_pbuf;
+    if (g_android_window) ANativeWindow_release(g_android_window);
+    g_android_window = w;
+    if (w) {
+        EGLSurface s = eglCreateWindowSurface(egl_dpy, egl_cfg, w, NULL);
+        if (s && eglMakeCurrent(egl_dpy, s, s, egl_ctx)) egl_surf = s;
+        else { LOG("gs: cannot draw on the new surface (EGL error %x)\n", eglGetError()); if (s) eglDestroySurface(egl_dpy, s); eglMakeCurrent(egl_dpy, egl_pbuf, egl_pbuf, egl_ctx); }
+        vsync_interval = -1; vsync_recheck = 1;   /* the swap interval belongs to the surface */
+    }
+    LOG("gs: %s at frame %llu\n", egl_surf != egl_pbuf ? "drawing on the new surface" : "no surface: drawing off screen", (unsigned long long)g_frame);
+    pthread_mutex_lock(&surf_lock);
+    __atomic_store_n(&surf_ack, r, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&surf_cond);
+    pthread_mutex_unlock(&surf_lock);
+}
+/* the app is in the background: the EE thread waits here, at a vblank. Presents go on
+ * only to take surface changes. Sound is paused by the app (spu2_android_pause). */
+volatile int g_android_paused;
+void plat_android_frame(void);   /* android/adpf.c: performance hints */
+void gsgl_pump(void) {
+    plat_android_frame();
+    if (!g_android_paused) return;
+    void pad_rumble_stop(void); void gs_present_again(void); extern int g_pace_restart;
+    pad_rumble_stop();
+    LOG("app: paused at frame %llu\n", (unsigned long long)g_frame);
+    while (g_android_paused) {
+        if (__atomic_load_n(&surf_req, __ATOMIC_ACQUIRE) != __atomic_load_n(&surf_ack, __ATOMIC_ACQUIRE)) gs_present_again();
+        Sleep(20);
+    }
+    if (__atomic_load_n(&surf_req, __ATOMIC_ACQUIRE) != __atomic_load_n(&surf_ack, __ATOMIC_ACQUIRE)) gs_present_again();
+    g_pace_restart = 1;   /* the pause is not a slow frame */
+    LOG("app: resumed\n");
+}
+int gsgl_window_shown(void) { return shown; }
+int gsgl_is_fullscreen(void) { return is_full; }
+void gsgl_set_fullscreen(int on) { (void)on; }
+void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
+void gsgl_request_scale(int s) { scale_req = s; }
+int gsgl_scale(void) { return scale_req ? scale_req : S; }
+int gsgl_has_focus(void) { return shown; }
+static void client_size(int *w, int *h) { EGLint a = 0, b = 0; eglQuerySurface(egl_dpy, egl_surf, EGL_WIDTH, &a); eglQuerySurface(egl_dpy, egl_surf, EGL_HEIGHT, &b); *w = a; *h = b; }
+static void swap_now(void) { if (egl_surf != egl_pbuf) eglSwapBuffers(egl_dpy, egl_surf); }
+static BOOL egl_interval(int i) { return i <= 1 && eglSwapInterval(egl_dpy, i); }   /* EGL here quietly turns 2 into 1 */
+static int has_ext(const char *name) {
+    GLint n = 0; glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n; i++) if (!strcmp((const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i), name)) return 1;
+    return 0;
+}
+/* the app's surface, or (no window) a small off-screen one */
+static int egl_start(void) {
+    egl_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (!eglInitialize(egl_dpy, NULL, NULL)) { LOG("gs: no EGL (%x)\n", eglGetError()); return 0; }
+    const EGLint ca[] = { EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, shown ? EGL_WINDOW_BIT | EGL_PBUFFER_BIT : EGL_PBUFFER_BIT,
+                          EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE };
+    const EGLint xa[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE };
+    const EGLint pa[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
+    EGLint n = 0;
+    if (!eglChooseConfig(egl_dpy, ca, &egl_cfg, 1, &n) || n < 1) { LOG("gs: no EGL config (%x)\n", eglGetError()); return 0; }
+    egl_pbuf = eglCreatePbufferSurface(egl_dpy, egl_cfg, pa);   /* also where it draws while the app has no surface */
+    pthread_mutex_lock(&surf_lock);
+    if (surf_req != surf_ack) {       /* the surface changed before the start: the newest one */
+        if (g_android_window) ANativeWindow_release(g_android_window);
+        g_android_window = surf_want; surf_want = NULL;
+    }
+    egl_surf = shown && g_android_window ? eglCreateWindowSurface(egl_dpy, egl_cfg, g_android_window, NULL) : egl_pbuf;
+    surf_ack = surf_req; egl_up = 1;  /* a change after this is taken at a present */
+    pthread_mutex_unlock(&surf_lock);
+    egl_ctx = eglCreateContext(egl_dpy, egl_cfg, EGL_NO_CONTEXT, xa);
+    if (!egl_pbuf || !egl_surf || !egl_ctx || !eglMakeCurrent(egl_dpy, egl_surf, egl_surf, egl_ctx)) { LOG("gs: no OpenGL ES 3.2 (EGL error %x)\n", eglGetError()); return 0; }
+    const char *e = getenv("GS_FBFETCH");   /* debug: 0 dual-source blending, 1 EXT, 2 ARM */
+    int ext = has_ext("GL_EXT_shader_framebuffer_fetch"), arm = has_ext("GL_ARM_shader_framebuffer_fetch");
+    g_fbfetch = e && *e >= '0' && *e <= '2' ? *e - '0' : ext ? 1 : arm ? 2 : 0;
+    /* dual-source blending also needs the float target wrap_begin blends into. Not tested on any phone. */
+    if (!g_fbfetch && !(has_ext("GL_EXT_blend_func_extended") && has_ext("GL_EXT_float_blend") && has_ext("GL_EXT_color_buffer_float"))) {
+        LOG("gs: this GPU has neither framebuffer fetch nor dual-source blending\n"); return 0;
+    }
+    glGetQueryObjectui64v_ = has_ext("GL_EXT_disjoint_timer_query") ? (PFNGLGETQUERYOBJECTUI64VEXTPROC)eglGetProcAddress("glGetQueryObjectui64vEXT") : NULL;
+    LOG("gs: blending by %s\n", g_fbfetch == 1 ? "EXT framebuffer fetch" : g_fbfetch == 2 ? "ARM framebuffer fetch" : "dual-source blending");
+    return 1;
+}
 #else
 /* ---- window on Linux: SDL2 ------------------------------------------------------- */
 static SDL_Window *win;
@@ -353,6 +499,7 @@ static struct {
     GLint rtsize, half, yoff, tex, tme, fst, tfx, tcc, linear, rt24, aem, tsize, tmap, wrap, region, ta0;
     GLint atst, aref, afail_pass, fge, fogcol, abe, csel, pabe, fba, abd, sgn, fix;
     GLint mip[7], mxl, mmin, lcm, mipl, mipk, mipmin;
+    GLint beq, cwrap, fbmask;   /* framebuffer fetch only */
 } U;
 static GLint cu_dst, cu_src, cu_tex, cu_alpha1;
 
@@ -376,8 +523,17 @@ static const char *fs_src =
     "#version 330 core\n"
     "noperspective in vec4 v_col; noperspective in vec3 v_tex; noperspective in float v_fog; noperspective in float v_z;\n"
     "flat in vec4 v_uvr;\n"
+    "#if FBFETCH == 1\n"
+    "layout(location=0) inout vec4 o_col; vec4 o_fac;\n"
+    "#elif FBFETCH == 2\n"
+    "layout(location=0) out vec4 o_col; vec4 o_fac;\n"
+    "#else\n"
     "layout(location=0, index=0) out vec4 o_col;\n"
     "layout(location=0, index=1) out vec4 o_fac;\n"
+    "#endif\n"
+    "#if FBFETCH\n"
+    "uniform int u_beq, u_cwrap; uniform ivec4 u_fbmask;\n"
+    "#endif\n"
     "uniform sampler2D u_tex, u_mip1, u_mip2, u_mip3, u_mip4, u_mip5, u_mip6;\n"
     "uniform int u_mxl, u_mmin, u_lcm, u_mipl; uniform float u_mipk, u_mipmin;\n"
     "uniform int u_tme, u_fst, u_tfx, u_tcc, u_linear, u_rt24, u_aem;\n"
@@ -420,6 +576,11 @@ static const char *fs_src =
     "  if (u_atst == 6) return ia > u_aref; return ia != u_aref;\n"
     "}\n"
     "void main() {\n"
+    "#if FBFETCH == 1\n"
+    "  vec4 dst = o_col;\n"
+    "#elif FBFETCH == 2\n"
+    "  vec4 dst = gl_LastFragColorARM;\n"
+    "#endif\n"
     "  vec4 col = floor(v_col);\n"
     "  if (u_tme == 1) {\n"
     "    vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;\n"
@@ -458,6 +619,18 @@ static const char *fs_src =
     "    o_col = vec4(col.rgb * max(ks, 0.0) / 255.0, aout / 255.0);\n"
     "    o_fac = vec4(vec3(max(kd, 0.0)), 0.0);\n"
     "  } else { o_col = vec4(col.rgb / 255.0, aout / 255.0); o_fac = vec4(0.0); }\n"
+    "#if FBFETCH\n"     /* what fixed-function blending, the wrap pass and FBMSK do elsewhere */
+    "  vec4 res = o_col;\n"
+    "  if (u_abe == 1) {\n"
+    "    vec3 sc = u_cwrap == 1 ? res.rgb : min(res.rgb, vec3(1.0)), dc = dst.rgb * min(o_fac.rgb, vec3(1.0));\n"
+    "    res.rgb = u_beq == 0 ? sc + dc : u_beq == 1 ? dc - sc : sc - dc;\n"
+    "  }\n"
+    "  vec4 px = floor(res * 255.0 + 0.5);\n"
+    "  if (u_cwrap == 1) px.rgb = mod(px.rgb, 256.0);\n"
+    "  px = clamp(px, 0.0, 255.0);\n"
+    "  if (u_fbmask != ivec4(0)) px = vec4((ivec4(px) & ~u_fbmask) | (ivec4(dst * 255.0 + 0.5) & u_fbmask));\n"
+    "  o_col = px / 255.0;\n"
+    "#endif\n"
     "  gl_FragDepth = v_z;\n"
     "}\n";
 
@@ -476,7 +649,20 @@ static const char *cfs_src =
 
 static GLuint compile(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
-    glShaderSource(s, 1, &src, NULL);
+#ifdef __ANDROID__
+    /* the desktop source after its #version line, under an ES one. noperspective: every vertex has w = 1 */
+    static const char *const pre[3] = {
+        "#version 320 es\n#extension GL_EXT_blend_func_extended : enable\n",
+        "#version 320 es\n#extension GL_EXT_shader_framebuffer_fetch : require\n",
+        "#version 320 es\n#extension GL_ARM_shader_framebuffer_fetch : require\n" };
+    char def[160];
+    snprintf(def, sizeof def, "precision highp float; precision highp int; precision highp sampler2D;\n#define noperspective\n#define FBFETCH %d\n", g_fbfetch);
+    const char *part[3] = { type == GL_FRAGMENT_SHADER ? pre[g_fbfetch] : "#version 320 es\n", def, strchr(src, '\n') + 1 };
+    glShaderSource(s, 3, part, NULL);
+#else
+    const char *part[2] = { "#version 330 core\n#define FBFETCH 0\n", strchr(src, '\n') + 1 };
+    glShaderSource(s, 2, part, NULL);
+#endif
     glCompileShader(s);
     GLint ok; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (!ok) { char log[2048]; glGetShaderInfoLog(s, sizeof log, NULL, log); LOG("gs: shader error:\n%s\n", log); return 0; }
@@ -680,6 +866,9 @@ static void target_download_rows(target *t, u32 pr0, u32 pr1) {
         r = r2;
     }
     n_downloads++;
+#ifdef __ANDROID__
+    { extern int g_log_frames; if (g_log_frames) LOG("gs: read-back of target %x at frame %llu\n", t->fbp, (unsigned long long)g_frame); }
+#endif
     if (nrows >= 32 ? t->clean == 0xffffffffu : t->clean == (1u << nrows) - 1) t->dirty = 0;
 }
 static void target_download(target *t) { target_download_rows(t, 0, 32); }
@@ -759,7 +948,15 @@ static GLuint depth_for(target *t, u32 zbp) {
 }
 
 /* ---- texture cache --------------------------------------------------------- */
+/* Airport Garage's start view uses ~1600 (mip levels count): with 512 every one was evicted before
+ * its next use, ~500 decodes a frame, 72% of the graphics thread's time on a phone (2026-12-11) */
+#ifdef __ANDROID__   /* the PC keeps its 512 until it is measured there (texture memory, frame times) */
+#define NTC 2048
+#define NTC_HINT 8192
+#else
 #define NTC 512
+#define NTC_HINT 1024
+#endif
 typedef struct {
     int used;
     u32 tbp, tbw, tpsm, tw, th, cbp, cpsm, csa, clut_hash, ta0, ta1, aem;
@@ -768,7 +965,7 @@ typedef struct {
     u32 amax;                        /* highest decoded texel alpha (GS_FEATURES) */
 } tcache;
 static tcache tc[NTC];
-static u64 tc_clock, n_decodes;
+static u64 tc_clock, n_decodes, tc_texels;   /* tc_texels: all cached textures */
 
 static void sync_for_texture(u32 b0, u32 b1);
 #define TC_KEY_EQ(e, s) ((e)->tbp == (s)->tbp && (e)->tbw == (s)->tbw && (e)->tpsm == (s)->tpsm && (e)->tw == (s)->tw && \
@@ -776,7 +973,7 @@ static void sync_for_texture(u32 b0, u32 b1);
     (e)->clut_hash == (s)->clut_hash && (e)->ta0 == (s)->ta0 && (e)->ta1 == (s)->ta1 && (e)->aem == (s)->aem)
 /* hint: the entry a key's hash found last time. A key has at most one entry
  * (a match is decoded in place), so a matching hint is what the scan finds. */
-static u16 tc_hint[1024];
+static u16 tc_hint[NTC_HINT];
 /* GS_FEATURES: blends that take As from a texture whose alpha reaches above 0x80, where the
    factor (Cs-Cd)*As+Cd and the like leaves [0,1] and is clamped (see fu_count in gs.c) */
 static int fu_tex_on; static u32 tex_amax;
@@ -834,7 +1031,7 @@ static GLuint texture_from_memory_(const gs_draw_state *s) {
     u32 g = nocache ? ~0u : gen_of(b0, b1);
     u32 hk = s->tbp * 2654435761u ^ s->tbw * 40503u ^ s->tpsm * 97u ^ s->tw * 13u ^ s->th * 7u ^ s->cbp * 2246822519u ^
              s->cpsm * 31u ^ s->csa * 101u ^ s->clut_hash ^ s->ta0 * 3u ^ s->ta1 * 5u ^ s->aem * 11u;
-    hk = (hk ^ (hk >> 15)) & 1023;
+    hk = (hk ^ (hk >> 15)) & (NTC_HINT - 1);
     tcache *free_e = 0, *old = &tc[0];
     {
         tcache *e = &tc[tc_hint[hk]];
@@ -863,7 +1060,8 @@ decode:;
     tcache *e = old;
     u32 w = 1u << s->tw, h = 1u << s->th;
     if (!e->used || e->tw != s->tw || e->th != s->th) {
-        if (e->used) glDeleteTextures(1, &e->tex);
+        if (e->used) { glDeleteTextures(1, &e->tex); tc_texels -= 1ull << (e->tw + e->th); }
+        tc_texels += (u64)w * h;
         e->tex = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
     }
     e->used = 1; e->tbp = s->tbp; e->tbw = s->tbw; e->tpsm = s->tpsm; e->tw = s->tw; e->th = s->th;
@@ -922,11 +1120,20 @@ static void U4f(GLint l, float a, float b, float c, float d) { if (uchg(l, fb(a)
 #define VBO_BYTES (16u << 20)
 static u32 vbo_off = VBO_BYTES;   /* first put allocates */
 static int ring_wrapped = 1;      /* vbo got new storage: sprite_edges orphans uvr_vbo on its next upload */
+/* put bytes into the bound ring where the GPU reads nothing yet (the ring only moves forward
+ * and gets new storage when full). On phones glBufferSubData waits for, or copies, a busy buffer. */
+static void ring_write(ptrdiff_t off, u32 bytes, const void *v) {
+#ifdef __ANDROID__
+    void *p = glMapBufferRange(GL_ARRAY_BUFFER, off, bytes, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
+    if (p) { memcpy(p, v, bytes); if (glUnmapBuffer(GL_ARRAY_BUFFER)) return; }   /* false: the store was lost, write it again */
+#endif
+    glBufferSubData(GL_ARRAY_BUFFER, off, bytes, v);
+}
 static GLint vbo_put(const gs_vertex *v, u32 n) {
     u32 bytes = n * (u32)sizeof(gs_vertex);
     if (bytes > VBO_BYTES) bytes = VBO_BYTES / sizeof(gs_vertex) * sizeof(gs_vertex);
     if (vbo_off + bytes > VBO_BYTES) { glBufferData(GL_ARRAY_BUFFER, VBO_BYTES, NULL, GL_STREAM_DRAW); vbo_off = 0; ring_wrapped = 1; }
-    glBufferSubData(GL_ARRAY_BUFFER, vbo_off, bytes, v);
+    ring_write(vbo_off, bytes, v);
     GLint first = (GLint)(vbo_off / sizeof(gs_vertex));
     vbo_off += bytes;
     return first;
@@ -1002,7 +1209,7 @@ static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(VBO_BYTES / sizeof(gs_vertex)) * 16, NULL, GL_STREAM_DRAW);
         ring_wrapped = 0;
     }
-    glBufferSubData(GL_ARRAY_BUFFER, (ptrdiff_t)first * 16, (GLsizeiptr)n * 16, uvr);
+    ring_write((ptrdiff_t)first * 16, n * 16, uvr);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glEnableVertexAttribArray(4);
     n_edge_batches++;
@@ -1309,9 +1516,10 @@ void gsgl_flush(void) {
         U4i(U.abd, as - bs, ds, ad - bd, dd);
         U2i(U.sgn, neg_s, neg_d);
         U1f(U.fix, (float)st.alpha_fix);
-        glEnable(GL_BLEND);
-        glBlendEquationSeparate(neg_s ? GL_FUNC_REVERSE_SUBTRACT : neg_d ? GL_FUNC_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
-        glBlendFuncSeparate(GL_ONE, GL_SRC1_COLOR, GL_ONE, GL_ZERO);
+        if (g_fbfetch) { glDisable(GL_BLEND); U1i(U.beq, neg_s ? 1 : neg_d ? 2 : 0); }
+        else glEnable(GL_BLEND);
+        if (!g_fbfetch) glBlendEquationSeparate(neg_s ? GL_FUNC_REVERSE_SUBTRACT : neg_d ? GL_FUNC_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
+        if (!g_fbfetch) glBlendFuncSeparate(GL_ONE, GL_SRC1_COLOR, GL_ONE, GL_ZERO);
         if (st.alpha_c == 1) { static int once; if (!once++) LOG("gs: blend with destination alpha (approximated as 0x80)\n"); }
     } else {
         U1i(U.abe, 0);
@@ -1321,7 +1529,13 @@ void gsgl_flush(void) {
 
     static int no_wrap = -1; if (no_wrap < 0) no_wrap = getenv("GS_NO_WRAP") != 0;   /* GS_NO_WRAP=1: clamp as before (comparison) */
     int wrap = st.abe && !st.colclamp && !no_wrap;
-    int merge = wprog && (wrap || bitmask);
+    int merge = !g_fbfetch && wprog && (wrap || bitmask);
+    if (g_fbfetch) {
+        U1i(U.cwrap, wrap);
+        U4i(U.fbmask, bitmask & 0xff, (bitmask >> 8) & 0xff, (bitmask >> 16) & 0xff, bitmask >> 24);
+        if (wrap) n_wrap++;
+        if (bitmask) n_bitmask++;
+    }
     if (merge) {
         wrap_begin(t, need_z ? t->ztex : 0, cm, bitmask != 0, srect, tex);
         if (wrap && !n_wrap++) LOG("gs: colour wrap (COLCLAMP 0) drawing at frame %llu\n", (unsigned long long)g_frame);
@@ -1432,6 +1646,9 @@ static void async_consume(target *t) {
     if (k < 0) return;
     for (int j = 0; j < 2; j++) if (t->cap[j].pending && t->cap[j].frame <= t->cap[k].frame) t->cap[j].pending = 0;   /* older ones are superseded */
     glBindBuffer(GL_PIXEL_PACK_BUFFER, t->cap[k].pbo);
+#ifdef __ANDROID__
+    pack_bytes = t->cap[k].bytes;
+#endif
     const u32 *pix = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
     if (pix) {
         u32 ph = page_h(t->psm);
@@ -1586,6 +1803,9 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
 void gsgl_present_rect(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
     if (ft_from == ~0ull) ft_from = getenv("FT_FROM") ? strtoull(getenv("FT_FROM"), 0, 10) : 0;
     if (g_frame == ft_from) { ft_tex = ft_state = ft_draw = ft_present = n_selfcopy = 0; ft_from_cyc = __rdtsc(); }
+#ifdef __ANDROID__
+    surf_service();
+#endif
     u64 c = __rdtsc(); present_rect_(fbp, fbw, psm, dbx, dby, w, h); ft_present += __rdtsc() - c;
 }
 /* a new internal resolution (in-game menu): every target gives its drawing back
@@ -1772,7 +1992,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
  * moving the window to another monitor switches mode. */
 static int gpu_vendor(const char *s);
 static int gl_vendor;   /* of the context's renderer, set at start-up */
-#ifndef _WIN32
+#ifdef __ANDROID__
+static int display_hz(void) { return g_android_hz; }
+static int display_on_other_chip(void) { return 0; }
+#elif !defined(_WIN32)
 static int display_hz(void) {
     SDL_DisplayMode m; int i = SDL_GetWindowDisplayIndex(win);
     return i >= 0 && !SDL_GetCurrentDisplayMode(i, &m) ? m.refresh_rate : 0;
@@ -1855,6 +2078,11 @@ int gsgl_vsync_paced(void) { return vsync_interval > 0; }   /* kernel.c: pace 60
 #ifdef _WIN32
 void gsgl_unbind_context(void) { wglMakeCurrent(NULL, NULL); }
 void gsgl_bind_context(void) { if (!wglMakeCurrent(dc, glrc)) LOG("gs: cannot make the GL context current on the graphics thread\n"); }
+#elif defined(__ANDROID__)
+void gsgl_unbind_context(void) { eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); }
+void gsgl_bind_context(void) {
+    if (!eglMakeCurrent(egl_dpy, egl_surf, egl_surf, egl_ctx)) LOG("gs: cannot make the GL context current on the graphics thread (%x)\n", eglGetError());
+}
 #else
 void gsgl_unbind_context(void) {
     if (egl_ctx) eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -1868,9 +2096,9 @@ void gsgl_bind_context(void) {
 double gsgl_swap_wait_ms(void) { return swap_wait_ms; }
 
 void gsgl_stats(void) {
-    LOG("gs: %llu batches, %llu vertices, %llu targets made, %llu downloads (%llu page rows), %llu texture decodes, %llu batches off screen\n",
+    LOG("gs: %llu batches, %llu vertices, %llu targets made, %llu downloads (%llu page rows), %llu texture decodes (%.0f MB cached), %llu batches off screen\n",
         (unsigned long long)n_batches, (unsigned long long)n_draw_verts, (unsigned long long)n_targets_made,
-        (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes, (unsigned long long)n_culled);
+        (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes, (double)tc_texels * 4 / 1048576, (unsigned long long)n_culled);
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
         (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
@@ -1900,7 +2128,13 @@ int gsgl_init(int show_window, int scale) {
     if (getenv("GS_SHOT_FROM")) shot_from = strtoull(getenv("GS_SHOT_FROM"), 0, 10);
     if (getenv("GS_SHOT_TO")) shot_to = strtoull(getenv("GS_SHOT_TO"), 0, 10);
 
-#ifndef _WIN32
+#ifdef __ANDROID__
+    if (shown && !g_android_window) { LOG("gs: no surface: no picture on the screen\n"); shown = 0; }
+    if (!egl_start()) return 0;
+    if (ftimes && !glGetQueryObjectui64v_) { LOG("gs: no GPU timer on this phone\n"); ftimes = 0; }
+    swap_interval_fn = egl_interval;
+    swap_interval_fn(0);   /* choose_vsync() decides at the first present */
+#elif !defined(_WIN32)
     /* a run without a window (--no-window) and without a display (ssh, CI): an EGL context with no surface */
     if (!shown && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
         if (SDL_Init(SDL_INIT_EVENTS)) LOG("gs: SDL events: %s\n", SDL_GetError());
@@ -1981,8 +2215,12 @@ int gsgl_init(int show_window, int scale) {
 #define X(r, n, a) n = (r (APIENTRY *) a)(void *)GL_PROC(#n); if (!n) { LOG("gs: missing %s\n", #n); return 0; }
     GLF(X)
 #undef X
+#ifdef __ANDROID__
+    LOG("gs: %s (%s), scale %dx\n", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER), S);
+#else
     LOG("gs: OpenGL %s (%s), scale %dx, window on %s%s\n", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
         S, mon_found ? mon_name : "the default monitor", mon_found == 2 ? " (Dell 3440x1440)" : "");
+#endif
     gl_vendor = gpu_vendor((const char *)glGetString(GL_RENDERER));
 
     prog = link_prog(vs_src, fs_src);
@@ -1993,6 +2231,7 @@ int gsgl_init(int show_window, int scale) {
     UL(tsize); UL(tmap); UL(wrap); UL(region); UL(ta0); UL(atst); UL(aref); UL(afail_pass); UL(fge); UL(fogcol);
     UL(abe); UL(csel); UL(pabe); UL(fba); UL(abd); UL(sgn); UL(fix);
     UL(mxl); UL(mmin); UL(lcm); UL(mipl); UL(mipk); UL(mipmin);
+    UL(beq); UL(cwrap); UL(fbmask);
 #undef UL
     for (int k = 1; k <= 6; k++) { char nm[16]; snprintf(nm, sizeof nm, "u_mip%d", k); U.mip[k] = glGetUniformLocation(prog, nm); }
     cu_dst = glGetUniformLocation(cprog, "u_dst"); cu_src = glGetUniformLocation(cprog, "u_src");
@@ -2016,6 +2255,9 @@ int gsgl_init(int show_window, int scale) {
     glBindVertexArray(vao);
     glGenBuffers(1, &vbo);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
+#ifdef __ANDROID__
+    glBufferData(GL_ARRAY_BUFFER, VBO_BYTES, NULL, GL_STREAM_DRAW);   /* the first quads are drawn before the first vbo_put: ES wants storage behind enabled arrays */
+#endif
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(gs_vertex), (void *)offsetof(gs_vertex, x));
     glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(gs_vertex), (void *)offsetof(gs_vertex, r));
     glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(gs_vertex), (void *)offsetof(gs_vertex, s));

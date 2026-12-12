@@ -20,6 +20,18 @@
 !/bmx2recomp/runtime/
 !/bmx2recomp/tools/
 !/bmx2recomp/third_party/
+!/bmx2recomp/android/
+# never game code, packs, apps or keys from the Android folder
+/bmx2recomp/android/**/*.so
+/bmx2recomp/android/**/*.zip
+/bmx2recomp/android/**/*.apk
+/bmx2recomp/android/**/*.jks
+/bmx2recomp/android/**/*.keystore
+/bmx2recomp/android/**/*.bin
+/bmx2recomp/android/**/*.chd
+/bmx2recomp/android/**/*.iso
+/bmx2recomp/android/**/*.cue
+/bmx2recomp/android/**/SLUS_*
 !/bmx2recomp/gen_vu/
 /bmx2recomp/gen_vu/*
 !/bmx2recomp/gen_vu/*.pcs

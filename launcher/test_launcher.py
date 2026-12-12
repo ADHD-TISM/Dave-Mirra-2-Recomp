@@ -589,7 +589,7 @@ class _FakeConfig:
         return self.d.get(k, default)
 
 
-def _prepare(accept, **stubs):
+def _prepare(accept, android=False, **stubs):
     """Run prepare with stubs; (exit code, printed lines, the calls the stubs saw)."""
     import io
     calls = []
@@ -605,7 +605,7 @@ def _prepare(accept, **stubs):
     sys.stdout = out
     try:
         with _Stubs(**base):
-            code = bl.prepare(None, _FakeConfig(disc="game.cue"), accept, lambda s: print(s))
+            code = bl.prepare(None, _FakeConfig(disc="game.cue"), accept, lambda s: print(s), android)
     finally:
         sys.stdout = real
     return code, out.getvalue().splitlines(), calls
@@ -621,6 +621,22 @@ def test_prepare_needs_the_downloads_allowed(d):
 def test_prepare_already_built(d):
     code, lines, calls = _prepare(False)
     check(code == 0 and lines[-1] == "progress 1.000 Already built" and calls == [], (code, lines, calls))
+
+
+def test_prepare_android_failure_keeps_the_pc_game(d):
+    def no_tools(P, C, disc, log, progress=None):
+        raise bl.Fail("no clang for Android")
+    code, lines, calls = _prepare(False, android=True, make_android_pack=no_tools)
+    check(code == 0 and lines[-1] == "progress 1.000 Already built", (code, lines))
+    check(any("Android game file not made: no clang for Android" in l for l in lines), lines)
+
+
+def test_prepare_android_disk_error_keeps_the_pc_game(d):
+    def full(P, C, disc, log, progress=None):
+        raise OSError(28, "No space left on device")
+    code, lines, calls = _prepare(False, android=True, make_android_pack=full)
+    check(code == 0 and lines[-1] == "progress 1.000 Already built", (code, lines))
+    check(any("Android game file not made:" in l and "No space left" in l for l in lines), lines)
 
 
 def test_prepare_builds_its_release_version(d):

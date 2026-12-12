@@ -171,6 +171,12 @@ int ee_hook(u32 a);    /* main.c: called at the entry of tools/recomp_ee.py HOOK
 
 typedef void (*ee_fn)(void);
 typedef struct { u32 addr; ee_fn fn; } ee_func_entry;
+#ifdef BMX2_GAME_HOST   /* Android: libgame.so is loaded at run time (android/game_host.c) */
+extern const ee_func_entry *ee_table;
+extern unsigned ee_table_count;
+extern u32 ee_entry;
+#else
 extern const ee_func_entry ee_table[];
 extern const unsigned ee_table_count;
 extern const u32 ee_entry;
+#endif

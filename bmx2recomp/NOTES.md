@@ -188,6 +188,145 @@ are older snapshots, kept for history.
   packages anyway), a window icon on Linux, Wayland-native SDL (SDL 2.0.20
   picks X11/XWayland).
 
+## Android, step 1 (2026-12-11): arm64, no picture
+Branch claude/android. Plan: android-plan.md (git-ignored, project folder).
+- The app's `libbmx2.so` (runtime, NDK r30: android/build_app.sh) holds no game
+  code. `libgame.so` (gen/, gen_iop/, runtime/vu.c; android/build_game.sh, only
+  llvm-mingw's clang + ld.lld, no NDK) is made on the player's PC and loaded
+  with dlopen (android/game_host.c). `BMX2_GAME_ABI` must match: raise it when
+  ee.h, iop.h or what vu.c shares changes. NEVER publish libgame.so.
+- Loading from the app's private folder works on Android 15 and 17 (emulator,
+  app targets 37). Android 17 refuses System.load of a writable file, so the
+  app makes it read-only.
+- arm64: runtime/sse_neon.h (vu.c's SSE on NEON), a fiber switch in
+  plat_posix.c, `-ffp-contract=off -fsigned-char`.
+- Check: android/compare_run.sh (scripted Woodward ride, 10000 frames, turbo)
+  with android/gs_null.c, a GS back end that draws nothing. On the emulator's
+  arm64 translation the EE memory (EE_DUMP) and every vertex (GS_HASH=1) are the
+  PC's, bit for bit; VU_CHECK 0 of 4207147 runs differ. With the null back end
+  a run is deterministic: use the hashes as a regression test.
+- The translation runs on x86, so it cannot show missing memory barriers:
+  only a real phone can. Nor does it say anything about a phone's speed.
+- android/app + build_apk.sh: the test app. android/phone_test.sh <serial>:
+  installs it, copies the game files, runs everything, checks the hashes.
+- Codex review: `gs_priv[2]` (SMODE2) is read live by the GS stage (gs.c
+  to_vertex) while the EE may write it, on every system; not fixed. gst_init
+  ignores a failed CreateThread; not fixed.
+
+## Android, step 2 (2026-12-11): the picture, on OpenGL ES 3.2
+- gs_gl.c runs on GLES: compile() puts an ES prefix in place of `#version 330`.
+  Phones without dual-source blending (Mali) use framebuffer fetch (g_fbfetch:
+  EXT, else ARM): the shader reads the pixel under it and does the blend, the
+  colour wrap and the FBMSK bits itself (per fragment, as the GS does), with
+  no wrap pass. Dual-source on GLES is written but not tested on any phone.
+- Vertex uploads use unsynchronized maps (ring_write): glBufferSubData into a
+  buffer the GPU still used cost up to 300 ms a frame on Mali.
+- **Texture cache 512 -> 2048 entries, Android only** (the PC keeps 512 until measured there): Airport Garage's start view
+  uses ~1600 textures (mip levels count), so all were decoded again each frame
+  (480188 -> 2788 decodes in 6300 frames; 36 -> 60 fps on the phone).
+- Checked: android/route.py <level> (Freeride, all 8 levels, cheat 7), shots every
+  100 frames, phone against PC: never over 0.02% of pixels differ by more than 8.
+- The app's "Picture" run: android/screen_run.sh. Pixel 9 Pro, Airport Garage, 2x:
+  12 late frames (over 20 ms) in 2100 riding; GPU 5.7 ms. Movies still show late
+  frames (the phone lowers its clock when there is little to do): step 6.
+- A lost surface ends the app (step 3 does pause/resume).
+- Open, PC too: `route.py 2` (Swamp Trails, X at frame 4800) hangs on the loading
+  screen, in builds back to 2026-11-23; X at 5100 loads. See the side session.
+- Pixel 6 (Tensor G1, Mali-G78, Android 17), 2026-12-11: step 1 bit-exact (single and
+  multi-thread), 16.68 ms real time, 7.3 ms flat out (multi-thread); all 8 levels within
+  0.02% (pixels off by more than 8) of the PC.
+
+## Android, steps 3-6 (2026-12-11): the app
+No SDL on Android (no download): the app's own Java and the NDK do it.
+- Game pack (android/app/.../Pack.java): a zip with pack.txt (`abi=<BMX2_GAME_ABI>`),
+  libgame.so, SLUS_201.59 and disc.bin or disc.chd. Imported (system file picker) into
+  files/pack; libgame.so read-only before its content; checked by dlopen before the old
+  pack is replaced. The game runs from files/play (bmx2.ini, memory card: kept).
+- PC side: `bmx2launcher.py ... prepare --android-pack` (RecompLauncher tick "Also make
+  the Android game file", off by default) or `... android-pack`: compiles gen/, gen_iop/,
+  vu.c for aarch64-linux-android29 with the setup's own llvm-mingw clang + ld.lld (12 s
+  here), writes game/"Dave Mirra 2 - Android game pack.zip". Linux needs clang + lld.
+  Skipped when nothing changed (launcher.json android_key).
+- Sound: AAudio pulls from the same ring as SDL on Linux (spu2.c ring_pull). A lost
+  device reopens; pause drops the old sound.
+- Pause: Home/screen off -> Native.pause(1): the EE waits in gsgl_pump at a vblank. The
+  surface goes and comes back through gsgl_android_surface; the thread that owns the GL
+  context takes it at its next present (surf_service) and draws to a 16x16 pbuffer while
+  there is none. Android requires the old surface let go before surfaceDestroyed returns:
+  the UI thread waits up to 2 s. The GL context itself is kept (no texture rebuild).
+- Pads: Pads.java -> Native.pad -> plat_android.c, XInput layout, slots 0-3; rumble read
+  back every 50 ms. Slot 4 = the touch buttons (TouchPad.java), read as slot 0 while no
+  real pad is there; they hide when a pad is used, a touch shows them again.
+- The phone's Back button and the pad's Back/Guide open the in-game menu (menu.c
+  menu_android_back); its text uses /system/fonts (DroidSans).
+- GameActivity: own process (:game) and own task, configChanges so a pad connecting
+  does not restart it.
+- Performance hints (android/adpf.c, Android 13+): the busiest game thread's CPU time per
+  frame against ADPF_TARGET_MS (8). Not yet measured against the movies' late frames.
+- android/game_test.sh <serial> <pack zip>: import, ride with sound, Home, back, checks.
+- android/build_release.sh: arm64 release APK, any package name (aapt2
+  --rename-manifest-package), signed with a given key. Checked with the debug key only.
+  Package name (user's choice, 2026-12-11): io.github.adhdtism.bmx2. Release key:
+  a keystore kept outside the repository, alias bmx2, made by the user
+  (keytool, own password); never in git, the user backs it up. Certificate SHA-256
+  bef25d67...86fdfd (CN=ADHD-TISM, RSA 4096, v3 scheme). First signed build
+  io.github.adhdtism.bmx2-0.1.0.apk (774,609 bytes, no game files) PASSED game_test.sh on the
+  Pixel 6 (PKG=/APK= select it): 998 frames over 17 ms of 4438, the debug app 852 in the
+  same test, so no change. The script now stops early when the password variable is empty.
+  Test buttons, adb intents (auto=...) and the test extras for the game (script, env, args)
+  now run only when the app is debuggable (MainActivity.debug); the release shows Play,
+  Import a game pack and a short status. The test build passed game_test.sh again after it.
+  game_test.sh cannot drive the release build any more (no auto intents). Release 0.1.1
+  (code 2, same key) installed over 0.1.0 on the Pixel 6: shows only Play, Import and
+  "Game pack ready", and ignored "--es auto play". Its Play button was not pressed (the
+  release cannot be made quiet: no SPU_VOLUME there).
+- Touch buttons: javac read TouchPad.java as cp1252, so the face buttons and the menu button
+  showed mojibake (in 0.1.0 and 0.1.1 too). Fixed: javac -encoding UTF-8 in both build
+  scripts, and the symbols are now drawn as shapes in PS2 colours (blue cross, red circle,
+  pink square, green triangle, three-line menu). Checked by screenshot on the Pixel 6.
+  Release 0.1.2 (code 3, same key, no game files, no mojibake in its code) installed over
+  0.1.1 on the Pixel 6; its in-game buttons were not screenshotted (full volume).
+- Review fixes before the branch first went to GitHub (code review + peer review, 2026-12-11):
+  - The release APK carries the third-party licences: android/notices.py writes
+    assets/NOTICES.txt (libchdr, zstd, miniz, LZMA SDK, dr_flac, stb_truetype, Recomp
+    Achievements, rcheevos, cJSON); a Licences button shows it; build_release.sh fails without it.
+  - BMX2_GAME_ABI 2 and BMX2_GAME_LAYOUT: libgame.so exports the shared struct sizes and the app
+    refuses a game file made from other headers, even if nobody raised the ABI number.
+  - Pack import: one at a time (Pack.guarded), files/pack.new always removed, installed() does not
+    repair folders during an import, import state survives a recreated screen, MainActivity
+    handles rotation itself, a duplicate zip entry is refused.
+  - Release: the game task is <package>.game (not shared with the test app).
+  - Launcher: a failed Android game file is logged; prepare still succeeds for the PC game (test).
+  - .gitignore keeps .so/.zip/.apk/.jks/disc files under android/ out of git.
+  - AAudio open failures are logged once a minute, not every 200 ms; DisplayListener unregistered.
+  - android/build_pc.sh: the PC null-back-end reference build for phone_test.sh hashes.
+  - Checked: game_test.sh PASSED on the Pixel 6 with an ABI 2 pack (zip import, sound, pause,
+    menu; 151 frames over 17 ms of 4438), no pack.new left, Licences screen shown; launcher tests
+    56 of 56; Windows clang and WSL gcc syntax checks of gs_gl.c and spu2.c.
+- Second review's suggestions (after the branch went up): the launcher also catches OSError
+  from the Android pack (test, 57 of 57); the release says "made for an older version" for a
+  stale pack (Pack.stale); no speed log in the release (Native.run speed null); a rejected
+  release APK is deleted, .iso counts as a game file; .iso/.cue ignored under android/;
+  ADPF reports only the threads in its session. game_test.sh PASSED again (140 over 17 ms).
+- Pixel 6 results: game_test.sh PASSED (import 700 MB zip, AAudio 48 kHz, Home -> game
+  frozen -> back -> runs, Back opens and closes the menu). The screen is 90 Hz: the game
+  asks for the 60 Hz mode (GameActivity.sixtyHz); before that 454 of 4444 frames were
+  uneven. Full ride with hints: ~20 late frames in 3000 riding frames, at fixed game frames
+  (8524, 9076, 9898...), same at 1x: not GPU, not read-backs (none in the ride). Hints off:
+  120 late frames and 19 sound underruns. GS_FRAMES_AHEAD=3 did not help.
+- Codex review (12 findings) fixed: no dlopen at import (ELF header check instead), pack
+  swap keeps the old pack until the new one is in place, failed start ends the process,
+  Android 13+ back gesture (OnBackInvokedCallback), stale Back cleared at menu open, AAudio
+  start failures reopen, no logging in the audio callback, EGL work outside the surface
+  lock, pack cache key covers runtime/ and android/ sources + compiler, temp files cleaned,
+  test scripts fail on missing sound / unfinished runs / bad signature, debug switches
+  (GS_FRAMES_AHEAD, slow-command log, read-back log) Android-only. Left as is: the
+  surface wait can time out (2 s) when the graphics queue is far behind; a Home press in
+  the first frames, before EGL starts, is not tested.
+- Open: hand test of the touch buttons, a real pad and rumble; the menu still lists PC
+  items (Fullscreen, Vsync) and keyboard hints; steps 3-6 not run on the Pixel 9 Pro;
+  dual-source blending (Adreno) never tested.
+
 ## RecompLauncher instead of the launcher window (2026-11-24)
 - The user asked to remove the launcher and use RecompLauncher
   (github.com/elripalda/RecompLauncher, docs/ADD-SUPPORT.md and DEVELOPERS.md).
