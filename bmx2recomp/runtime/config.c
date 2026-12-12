@@ -10,7 +10,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 #endif
 
 bmx2_cfg g_cfg = {
-    .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .smooth = 1,
+    .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
     .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
@@ -82,7 +82,12 @@ static void set(const char *k, char *v, int line) {
     }
     else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = as_bool(v);
     else if (!_stricmp(k, "aspect")) g_cfg.stretch = !_stricmp(v, "stretch");
-    else if (!_stricmp(k, "filter")) g_cfg.smooth = _stricmp(v, "nearest") != 0;
+    else if (!_stricmp(k, "filter")) {
+        if (!_stricmp(v, "nearest")) g_cfg.filter = FILTER_NEAREST;
+        else if (!_stricmp(v, "bilinear")) g_cfg.filter = FILTER_BILINEAR;
+        else if (!_stricmp(v, "sharp")) g_cfg.filter = FILTER_SHARP;
+        else g_cfg.filter = FILTER_SMOOTH;   /* smooth, and anything unknown as before */
+    }
     else if (!_stricmp(k, "frame_limit")) g_cfg.frame_limit = as_bool(v);
     else if (!_stricmp(k, "vsync")) g_cfg.vsync = as_bool(v);
     else if (!_stricmp(k, "vsync_two_chip")) g_cfg.vsync_two_chip = as_bool(v);

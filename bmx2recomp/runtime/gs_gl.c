@@ -1307,6 +1307,22 @@ static GLint wu_dst, wu_src, wu_tex, wu_old, wu_wrap, wu_mask; static u64 n_wrap
  * scale 2-4 is properly supersampled instead of reduced by one bilinear tap.
  * When the picture is enlarged it is one bilinear tap, as before. */
 static GLuint pprog; static GLint pu_dst, pu_src, pu_tex;
+/* Sharp bilinear: each source pixel is enlarged by the whole-number factor u_pre with
+ * nearest sampling, and only the band where two enlarged pixels meet is blended
+ * (bilinear over the fractional rest). Crisp pixels without uneven widths while the
+ * window is at least twice the source; once the source is as big, it is plain bilinear. */
+static GLuint sprog; static GLint su_dst, su_src, su_tex, su_pre;
+static const char *sfs_src =
+    "#version 330 core\n"
+    "uniform sampler2D u_tex; uniform vec2 u_pre; in vec2 v_uv; out vec4 o;\n"
+    "void main() {\n"
+    "  vec2 ts = vec2(textureSize(u_tex, 0));\n"
+    "  vec2 t = v_uv * ts;\n"
+    "  vec2 f = fract(t) - 0.5;\n"
+    "  vec2 keep = 0.5 - 0.5 / u_pre;\n"   /* the inner part of a pixel that stays one colour */
+    "  f = (f - clamp(f, -keep, keep)) * u_pre + 0.5;\n"
+    "  o = vec4(texture(u_tex, (floor(t) + f) / ts).rgb, 1.0);\n"
+    "}\n";
 static const char *pfs_src =
     "#version 330 core\n"
     "uniform sampler2D u_tex; in vec2 v_uv; out vec4 o;\n"
@@ -1968,13 +1984,13 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         if (left == 1) { shot = 1; LOG("gs: F9 dump frame end (shot %llu)\n", (unsigned long long)shot_frame); }   /* write_shot: GS_SHOT, else "." */
         if (left == 0 && g_log_gs == dump_log_set) g_log_gs = g_dump_log_was;   /* the level from before F9 (--log-gs, LOG_GS_FROM) */
     }
-    GLuint src = 0; float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
+    GLuint src = 0; float u0 = 0, v0 = 0, u1 = 0, v1 = 0; int sscale = 1;   /* sscale: source pixels per GS pixel */
     if (fbw && w && h && w <= 2048 && h <= 2048) {
         u32 yoff = 0;
         target *t = is_color_psm(psm) ? find_target(fbp, fbw, psm, &yoff) : 0;
         if (t) {
             target_realloc(t, dby + yoff + h);   /* the display rows (beyond them the old full-height target read zeros) */
-            src = t->tex;
+            src = t->tex; sscale = S;
             u0 = (float)dbx / t->w; u1 = (float)(dbx + w) / t->w;
             v0 = (float)(dby + yoff) / t->ah; v1 = (float)(dby + yoff + h) / t->ah;
             if (shot) {
@@ -2029,13 +2045,25 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glUseProgram(cprog);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, src);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, g_cfg.smooth ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, g_cfg.smooth ? GL_LINEAR : GL_NEAREST);
-        static int bil = -1; if (bil < 0) bil = getenv("GS_PRESENT_BILINEAR") != 0;   /* old filter, for comparison */
-        if (g_cfg.smooth && pprog && !bil) {          /* area filter (supersampling at scale 2-4) */
+        int filt = g_cfg.filter;                  /* once: the menu may change it meanwhile */
+        static int bil = -1; if (bil < 0) bil = getenv("GS_PRESENT_BILINEAR") != 0;   /* old debug switch: smooth = bilinear */
+        if (bil && filt == FILTER_SMOOTH) filt = FILTER_BILINEAR;
+        if (filt == FILTER_SMOOTH && !pprog) filt = FILTER_BILINEAR;
+        if (filt == FILTER_SHARP && !sprog) filt = FILTER_BILINEAR;
+        GLint lin = filt == FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, lin);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, lin);
+        if (filt == FILTER_SMOOTH) {                  /* area filter (supersampling above 1x) */
             glUseProgram(pprog);
             glUniform4f(pu_dst, -1, 1, 1, -1);
             glUniform4f(pu_src, u0, v0, u1, v1);
+        } else if (filt == FILTER_SHARP) {            /* whole-number nearest enlargement, bilinear for the rest */
+            float sw = (float)(w * sscale), sh = (float)(h * sscale);
+            float px = floorf((float)vw / sw), py = floorf((float)vh / sh);
+            glUseProgram(sprog);
+            glUniform4f(su_dst, -1, 1, 1, -1);
+            glUniform4f(su_src, u0, v0, u1, v1);
+            glUniform2f(su_pre, px < 1 ? 1 : px, py < 1 ? 1 : py);
         } else {
             glUniform4f(cu_dst, -1, 1, 1, -1);       /* GS row 0 at the top */
             glUniform4f(cu_src, u0, v0, u1, v1);
@@ -2356,6 +2384,11 @@ int gsgl_init(int show_window, int scale) {
         pu_tex = glGetUniformLocation(pprog, "u_tex");
         glUseProgram(pprog); glUniform1i(pu_tex, 0);
     } else LOG("gs: area-filter present shader failed; presenting with one bilinear tap\n");
+    if ((sprog = link_prog(cvs_src, sfs_src))) {
+        su_dst = glGetUniformLocation(sprog, "u_dst"); su_src = glGetUniformLocation(sprog, "u_src");
+        su_tex = glGetUniformLocation(sprog, "u_tex"); su_pre = glGetUniformLocation(sprog, "u_pre");
+        glUseProgram(sprog); glUniform1i(su_tex, 0);
+    } else LOG("gs: sharp-bilinear present shader failed; presenting with plain bilinear\n");
     if ((wprog = link_prog(cvs_src, wfs_src))) {
         wu_dst = glGetUniformLocation(wprog, "u_dst"); wu_src = glGetUniformLocation(wprog, "u_src");
         wu_tex = glGetUniformLocation(wprog, "u_tex");

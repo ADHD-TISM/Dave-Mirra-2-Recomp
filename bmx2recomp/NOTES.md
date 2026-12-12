@@ -16,6 +16,19 @@ xref search). Names come from `tools/names.txt`; add confirmed ones there.
 `tools/dis.py` needs capstone (not installed) and REA cannot analyse MIPS ELFs
 on Windows, so use eedis.py. Workflow summary: skill `ps2-static-recomp`.
 
+## Modern-port work (2026-12-12, after v1.0.5, not released)
+Checklist and status: `docs/modern-port-checklist.md`, `docs/modern-port-status.md` (work list there).
+- Internal resolution 1-8x or `scale = match` (picture height on screen / game rows, rounded up,
+  after 30 unchanged presents, applied after the swap; 7x at 1440 lines). Capped at start-up by
+  GL_MAX_TEXTURE_SIZE / 2048. One atomic setting (gs_gl.c scale_set) between menu and GS thread.
+- Targets and depth buffers hold a power of two of rows from 256 (target.ah, ztarget.h) and grow
+  by a blit copy (target_realloc, depth_for) before a draw, a texture read, a matching upload or
+  the display reaches past them. 4x at 3440x1440: 534 MB GPU memory (was 794), 8x 990 MB.
+  ProQuest route frames at 1x and 4x byte-identical to v1.0.5, also with targets starting at 32 rows.
+- Present filters: smooth (area, default), nearest, bilinear, sharp (sharp bilinear).
+- Test harness (scratch, not in the repo): the game reads bmx2.ini from the disc folder, so test
+  runs write a temporary disc\bmx2.ini (gamepad = 0, volume = 5) and pass --scale.
+
 ## State (2026-11-30): v1.0.0, complete
 The user played by hand (about 26 minutes, what was played not recorded)
 and found everything working; the log had no warning lines. v0.2.5 moved

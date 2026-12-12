@@ -114,10 +114,12 @@
     },
     {
       "id": "filter", "label": "Picture filter", "group": "Picture",
-      "help": "How the picture is enlarged to the window.",
+      "help": "How the picture is fitted to the window. Smooth averages extra detail (best above 1x); Sharp bilinear keeps pixels crisp at 1x.",
       "choices": [
         { "label": "Smooth", "set": { "filter": "smooth" } },
-        { "label": "Sharp pixels", "set": { "filter": "nearest" } }
+        { "label": "Sharp pixels", "set": { "filter": "nearest" } },
+        { "label": "Bilinear", "set": { "filter": "bilinear" } },
+        { "label": "Sharp bilinear", "set": { "filter": "sharp" } }
       ],
       "defaults": { "filter": "smooth" }
     },

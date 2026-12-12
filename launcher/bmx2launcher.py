@@ -52,7 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 # The project's online home (GitHub "owner/name"). Empty while it is not published:
 # the launcher then uses the bmx2recomp folder next to it and Update says so.
 REPO = "ADHD-TISM/Dave-Mirra-2-Recomp"
-LAUNCHER_VERSION = "16"
+LAUNCHER_VERSION = "17"
 
 GAME_NAME = "Dave Mirra Freestyle BMX 2"
 GAME_SERIAL = "SLUS-20159"
@@ -1473,8 +1473,10 @@ SETTINGS = [
      "1 = a wider 3D view shown at 16:9 (the menus and on-screen text are stretched)"),
     ("aspect", "Video", "Aspect ratio", "choice", ["4:3", "stretch"], "4:3",
      "4:3 = console shape with black bars, stretch = fill the window"),
-    ("filter", "Video", "Picture filter", "choice", ["smooth", "nearest"], "smooth",
-     "How the picture is enlarged to the window: smooth = blended, nearest = sharp pixels"),
+    ("filter", "Video", "Picture filter", "choice", ["smooth", "nearest", "bilinear", "sharp"], "smooth",
+     "How the picture is fitted to the window: smooth = area average (supersampling above 1x), nearest = sharp pixels, "
+     "bilinear = one blended tap, sharp = sharp bilinear (whole-number pixel enlargement, blended only where pixels meet; "
+     "best at 1x, the same as bilinear once the 3D resolution fills the window)"),
     ("volume", "Audio", "Volume (%)", "choice", ["100", "75", "50", "25", "0"], "100",
      "Game sound volume in percent (music, effects and movie sound)"),
     ("gs_thread", "Debug", "Graphics on its own thread", "bool", B01, "1",

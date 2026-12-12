@@ -7,6 +7,8 @@ enum { CFG_UP, CFG_DOWN, CFG_LEFT, CFG_RIGHT, CFG_START, CFG_SELECT, CFG_CROSS, 
        CFG_SQUARE, CFG_TRIANGLE, CFG_L1, CFG_R1, CFG_L2, CFG_R2, CFG_L3, CFG_R3,
        CFG_LS_UP, CFG_LS_DOWN, CFG_LS_LEFT, CFG_LS_RIGHT,
        CFG_RS_UP, CFG_RS_DOWN, CFG_RS_LEFT, CFG_RS_RIGHT, CFG_NKEYS };
+/* bmx2.ini filter = nearest | smooth (area filter, the default) | bilinear | sharp (sharp bilinear) */
+enum { FILTER_NEAREST, FILTER_SMOOTH, FILTER_BILINEAR, FILTER_SHARP, FILTER_N };
 
 typedef struct {
     int scale;              /* internal resolution 1..8 (0 = leave the command line's) */
@@ -16,7 +18,7 @@ typedef struct {
     int skip_intro;         /* 1 = press Start for the player during the boot movies */
     int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */
     int stretch;            /* 1 = fill the window instead of 4:3 */
-    int smooth;             /* 1 = linear filter when enlarging, 0 = nearest */
+    int filter;             /* present filter: FILTER_* below */
     int frame_limit;        /* 0 = run as fast as possible */
     int vsync;              /* 1 = present in step with the display's refresh, 60 Hz or more (gs_gl.c choose_vsync) */
     int vsync_two_chip;     /* 1 = keep vsync when another graphics chip drives the monitor (no tearing, uneven frames) */
