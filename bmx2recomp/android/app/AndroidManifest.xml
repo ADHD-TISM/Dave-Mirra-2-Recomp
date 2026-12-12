@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test app: imports a game pack, plays it, and runs the step 1-2 tests. Package name and signing are not final (step 6). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="bmx2.test" android:versionCode="3" android:versionName="step3">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:glEsVersion="0x00030002" android:required="true" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <application android:label="BMX2 test" android:debuggable="true" android:extractNativeLibs="true" android:allowBackup="false" android:hasCode="true"
+                 android:isGame="true" android:appCategory="game">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".RunActivity" android:exported="false" android:process=":game" android:screenOrientation="sensorLandscape" />
+        <!-- its own task: the main screen (singleTask) never closes a running game; Play brings it back.
+             A pad connecting changes "keyboard" and "navigation": the game must not be started again -->
+        <activity android:name=".GameActivity" android:exported="false" android:process=":game" android:screenOrientation="sensorLandscape"
+                  android:launchMode="singleTask" android:taskAffinity="bmx2.test.game" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+                  android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|touchscreen" />
+    </application>
+</manifest>

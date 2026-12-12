@@ -17,7 +17,10 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdlib.h>
+#ifdef __x86_64__
 #include <immintrin.h>
+#endif
 
 #define PATH_SEP "/"
 #define WINAPI
@@ -36,7 +39,11 @@ BOOL QueryPerformanceFrequency(LARGE_INTEGER *f);
 DWORD GetTickCount(void);
 void Sleep(DWORD ms);
 static inline DWORD timeBeginPeriod(DWORD ms) { (void)ms; return 0; }   /* nanosleep is already exact */
+#ifdef __x86_64__
 #define YieldProcessor() _mm_pause()
+#else
+#define YieldProcessor() __asm__ volatile("yield")
+#endif
 
 /* threads and auto-reset events */
 typedef DWORD (*LPTHREAD_START_ROUTINE)(void *);

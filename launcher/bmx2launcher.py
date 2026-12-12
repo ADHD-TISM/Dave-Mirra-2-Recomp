@@ -18,6 +18,8 @@ but the project is downloaded). Nothing is written outside the root folder.
                                                (words after run go to the game, e.g. run --frames 600)
     ... status                                 what is ready
     ... download|update|build|play|update-launcher
+    ... prepare --android-pack                 also make the Android game file (game/Dave Mirra 2 - Android game pack.zip)
+    ... android-pack                           only that (it holds your game: never share it)
 
 --root DIR keeps everything in DIR (RecompLauncher passes its data folder);
 without it, RECOMPLAUNCHER_DATA when RecompLauncher set it, else the folder
@@ -1301,6 +1303,141 @@ def build_all(P, C, disc, log, progress=None):
     compile_game(P, C, log, progress)
 
 
+# ---------------------------------------------------------------- the Android game pack
+# The Android app (bmx2recomp/android) carries no game code. This makes the player's own pack for it: the
+# translated code compiled for arm64 phones (libgame.so, the same C as the PC game: android/build_game.sh does
+# the same by hand), the game's program and the disc image, in one zip the player copies to the phone.
+# It holds the game: it is the player's alone and must never be published.
+ANDROID_PACK = "Dave Mirra 2 - Android game pack.zip"
+
+
+def android_tools(P):
+    """(clang, ld.lld) that can build for Android, or raise Fail. Windows: the downloaded llvm-mingw's plain clang
+    (it targets any system); Linux: the system's clang and ld.lld (gcc cannot)."""
+    if WIN:
+        b = os.path.dirname(P.clang)
+        cc, ld = os.path.join(b, "clang.exe"), os.path.join(b, "ld.lld.exe")
+        if not (os.path.isfile(cc) and os.path.isfile(ld)):
+            raise Fail("the Android game file needs clang.exe and ld.lld.exe next to %s" % P.clang)
+        return cc, ld
+    cc, ld = shutil.which("clang"), shutil.which("ld.lld")
+    if not (cc and ld):
+        raise Fail("the Android game file needs clang and lld (Debian/Ubuntu: sudo apt install clang lld)")
+    return cc, ld
+
+
+def android_abi(P):
+    with open(os.path.join(P.project, "android", "game_host.h"), encoding="utf-8") as f:
+        m = re.search(r"#define\s+BMX2_GAME_ABI\s+(\d+)", f.read())
+    if not m:
+        raise Fail("this project version has no Android support")
+    return int(m.group(1))
+
+
+def android_pack_key(P, C, disc):
+    """Everything the pack is made from: the generated code (regen_key), the project's files it compiles or
+    includes (runtime, android), the disc image, the compiler and this function's recipe (ANDROID_RECIPE)."""
+    h = hashlib.sha256()
+    for d in ("runtime", "android"):
+        base = os.path.join(P.project, d)
+        for root, _dirs, files in sorted(os.walk(base)):
+            for f in sorted(files):
+                if f.endswith((".c", ".h")):
+                    p = os.path.join(root, f)
+                    h.update(os.path.relpath(p, P.project).encode("utf-8") + b"\0" + file_bytes(p) + b"\0")
+    cc, _ld = android_tools(P)
+    return key_of(ANDROID_RECIPE, C.get("regen_key", ""), str(android_abi(P)), image_fingerprint(disc), h.hexdigest(),
+                  cc, os.path.getsize(cc))
+
+
+ANDROID_RECIPE = "1"   # raise when make_android_pack's flags or steps change
+
+
+def make_android_pack(P, C, disc, log, progress=None):
+    """Writes ANDROID_PACK into the game's folder (after the PC build: it uses the same generated code)."""
+    out = os.path.join(P.game, ANDROID_PACK)
+    if not os.path.isfile(os.path.join(P.project, "android", "game_host.h")):
+        raise Fail("this project version has no Android support")
+    key = android_pack_key(P, C, disc)
+    if os.path.isfile(out) and C.get("android_key") == key:
+        log("Android game file is up to date")
+        return out
+    cc, ld = android_tools(P)
+    abi = android_abi(P)
+    obj = os.path.join(P.work, "android_obj")
+    shutil.rmtree(obj, ignore_errors=True)
+    os.makedirs(obj, exist_ok=True)
+    try:
+        return _android_pack_build(P, C, disc, log, progress, out, key, cc, ld, abi, obj)
+    finally:
+        shutil.rmtree(obj, ignore_errors=True)
+        try:
+            os.remove(out + ".new")      # left only by a failure
+        except OSError:
+            pass
+
+
+def _android_pack_build(P, C, disc, log, progress, out, key, cc, ld, abi, obj):
+    res = run([cc, "-print-resource-dir"], lambda s: None).strip()
+    pj = lambda *a: os.path.join(P.project, *a)
+    base = ["--no-default-config", "--target=aarch64-linux-android29", "-nostdinc", "-isystem", pj("android", "inc"),
+            "-isystem", os.path.join(res, "include"), "-O2", "-fPIC", "-ffp-contract=off", "-fsigned-char",
+            "-fno-strict-aliasing", "-fwrapv", "-fno-stack-protector", "-DBMX2_GAME_SO", "-I" + pj("runtime"),
+            "-I" + pj("android"), "-I" + P.gen, "-I" + P.gen_vu, "-w"]
+    src = sorted(os.path.join(P.gen, f) for f in os.listdir(P.gen) if f.endswith(".c"))
+    src += sorted(os.path.join(P.gen_iop, f) for f in os.listdir(P.gen_iop) if f.endswith(".c"))
+    src += [pj("runtime", "vu.c"), pj("android", "game_abi.c")]
+    src.sort(key=lambda p: p.endswith("vu.c"), reverse=True)     # the largest first
+    log("Android: compiling %d files for arm64" % len(src))
+    done, errors, lock = [0], [], threading.Lock()
+
+    def one(i_p):
+        i, p = i_p
+        if errors:
+            return
+        try:
+            run([cc] + base + ["-c", p, "-o", os.path.join(obj, "%03d.o" % i)], lambda s: None, cwd=P.root)
+        except Fail as e:
+            errors.append(str(e))
+        with lock:
+            done[0] += 1
+            if progress:
+                progress(done[0], len(src))
+    with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 2)) as ex:
+        list(ex.map(one, enumerate(src)))
+    if errors:
+        raise Fail("Android: compile error:\n" + errors[0])
+    # libgame.so binds to the app's library by name: a stand-in with that name to link against
+    with open(os.path.join(obj, "stub.c"), "w") as f:
+        f.write("int bmx2_stub;\n")
+    run([cc, "--no-default-config", "--target=aarch64-linux-android29", "-fPIC", "-c", os.path.join(obj, "stub.c"),
+         "-o", os.path.join(obj, "stub.o")], log, cwd=P.root)
+    run([ld, "-shared", "-soname", "libbmx2.so", "-o", os.path.join(obj, "libbmx2.so"), os.path.join(obj, "stub.o")], log, cwd=P.root)
+    with open(os.path.join(obj, "exports.txt"), "w") as f:
+        f.write("{ global: bmx2_game_abi; bmx2_game_layout; ee_table; ee_table_count; ee_entry; iop_mod_zcddvd; iop_mod_zaudio; "
+                "vu1_start; vu_init; vu_micro_run; vu_stats; local: *; };\n")
+    so = os.path.join(obj, "libgame.so")
+    log("Android: linking")
+    run([ld, "-shared", "-soname", "libgame.so", "-z", "max-page-size=16384", "-z", "now", "-Bsymbolic", "--strip-debug",
+         "--no-as-needed", "--version-script", os.path.join(obj, "exports.txt"), "-o", so]
+        + [os.path.join(obj, "%03d.o" % i) for i in range(len(src))] + [os.path.join(obj, "libbmx2.so")], log, cwd=P.root)
+    image = resolve_image(disc)
+    disc_name = "disc.chd" if is_chd(image) else "disc.bin"     # the app reads .bin and .iso by their size
+    log("Android: writing %s (with the disc image: about %d MB)" % (ANDROID_PACK, os.path.getsize(image) >> 20))
+    os.makedirs(P.game, exist_ok=True)
+    tmp = out + ".new"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+        z.writestr("pack.txt", "abi=%d\nproject=%s\nmade=%s\nThis file holds your game. Do not share it.\n"
+                   % (abi, C.get("tag", "working copy"), time.strftime("%Y-%m-%d %H:%M")))
+        z.write(so, "libgame.so", zipfile.ZIP_DEFLATED)
+        z.write(os.path.join(P.discfiles, GAME_EXE), GAME_EXE, zipfile.ZIP_DEFLATED)
+        z.write(image, disc_name)
+    os.replace(tmp, out)
+    C.set("android_key", key)
+    log("Android game file: %s" % out)
+    return out
+
+
 # ---------------------------------------------------------------- settings (bmx2.ini)
 
 KEYNAMES = ("up down left right enter backspace tab space lshift rshift lctrl rctrl lalt ralt "
@@ -1628,9 +1765,10 @@ BAD_DISC = 7            # the disc image is missing or another game: for run, re
                         # explains it; a failed prepare shows its last error line on the setup screen
 
 
-def prepare(P, C, accept, log):
+def prepare(P, C, accept, log, android=False):
     """RecompLauncher's setup step (recomplauncher.json): no window, nothing asked. Downloads the build tools and the
     project only with accept (the player ticked it on the setup screen), then builds the game from the chosen disc.
+    With android (the setup screen's Android option), also makes the Android game file (make_android_pack).
     Prints lines "progress <0 to 1> <text>". Returns 0 when the game is built (or already was), NEEDS_DOWNLOADS (10)
     when the downloads are needed but not allowed; a failure raises Fail."""
     def say(f, text):
@@ -1672,8 +1810,18 @@ def prepare(P, C, accept, log):
         else:
             say(0.2, "Checking for a newer project version")
             install_project(P, C, log)
+    def android_pack():
+        if android:
+            say(0.96, "Making the Android game file")
+            try:   # optional: the PC game is ready either way, so a failure here is only reported
+                make_android_pack(P, C, disc, log,
+                                  lambda d, n: say(0.96 + 0.03 * d / max(n, 1), "Making the Android game file (%d of %d files)" % (d, n)))
+            except Fail as e:
+                log("Android game file not made: %s" % e)
+                say(0.99, "The Android game file was not made (see the log); the PC game is ready")
     if generated_ok(P, C, disc) and built_ok(P, C):
         ensure_sdl(P, accept, log)
+        android_pack()
         say(1, "Already built")
         return 0
     say(0.25, "Translating the game's code from your disc")
@@ -1687,6 +1835,7 @@ def prepare(P, C, accept, log):
     compile_game(P, C, build_log,
                  lambda d, n: say(0.4 + 0.55 * d / max(n, 1), "Building the game (%d of %d files)" % (d, n)))
     ensure_sdl(P, accept, log)
+    android_pack()
     say(1, "Ready to play")
     return 0
 
@@ -1710,7 +1859,8 @@ def parse_args(argv):
 
 
 def cli(argv):
-    root, disc, accept, cmd = parse_args(argv)
+    android = "--android-pack" in argv     # prepare: also the Android game file
+    root, disc, accept, cmd = parse_args([a for a in argv if a != "--android-pack"])
     try:
         P, C = open_session(root, disc)
     except DiscFail as e:
@@ -1728,7 +1878,11 @@ def cli(argv):
                 print("%s %s%s" % ("OK " if ok else "-- ", label, "" if ok else "   (%s)" % fix))
             print("game image: %s" % C.get("disc", "none"))
         elif what == "prepare":
-            return prepare(P, C, accept, log)
+            return prepare(P, C, accept, log, android)
+        elif what == "android-pack":   # the Android game file from the built game
+            if not (generated_ok(P, C, C.get("disc")) and built_ok(P, C)):
+                build_all(P, C, C.get("disc"), log)
+            make_android_pack(P, C, C.get("disc"), log)
         elif what == "download":
             install_toolchain(P, log)
             install_project(P, C, log, want=release_tag())

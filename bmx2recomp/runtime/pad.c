@@ -123,7 +123,11 @@ static void xi_load(void) {
         }
     }
 #else
+#ifdef __ANDROID__
+    xi_get = plat_xinput_get; xi_set = plat_xinput_set; from = "the app (gamepads, slot 0 the touch buttons while no pad is there)";
+#else
     xi_get = plat_xinput_get; xi_set = plat_xinput_set; from = "SDL game controllers";
+#endif
 #endif
     LOG("pad: gamepads %s (bmx2.ini pad1 = %s, pad2 = %s), read through %s%s\n",
         g_cfg.gamepad ? "on" : "off", g_cfg.pad1 ? "gamepad1" : "keyboard", g_cfg.pad2 ? "gamepad" : "off",

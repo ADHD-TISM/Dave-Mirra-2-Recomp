@@ -435,15 +435,18 @@ void spu2_init(void) {
     LOG("spu2: audio out 48 kHz stereo (waveOut, %d x %d frames)\n", NWBUF, WBUF);
 }
 #else
-/* ---- host output on Linux: SDL2's audio thread pulls from the ring ------------------ */
-#include <SDL.h>
+/* ---- host output on Linux (SDL2) and Android (AAudio): the device's thread pulls from the ring -- */
 static int primed;   /* 0: wait until 2 buffers are mixed (start-up, after running dry) */
-static void audio_pull(void *u, Uint8 *out, int len) {
-    (void)u;
+static volatile int pull_flush;   /* Android, after a pause: drop the sound mixed before it */
+static void ring_pull(u32 *o, u32 want) {
+    if (__atomic_load_n(&pull_flush, __ATOMIC_ACQUIRE)) {
+        pull_flush = 0; primed = 0;
+        __atomic_store_n(&rd, __atomic_load_n(&wr, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    }
     /* acquire: the frames below wr are written before it (the mixer's release store) */
-    u32 *o = (u32 *)out, want = (u32)len / 4, avail = __atomic_load_n(&wr, __ATOMIC_ACQUIRE) - rd;
+    u32 avail = __atomic_load_n(&wr, __ATOMIC_ACQUIRE) - rd;
     if (!primed) {
-        if (avail < 2 * WBUF) { memset(out, 0, (size_t)len); return; }
+        if (avail < 2 * WBUF) { memset(o, 0, (size_t)want * 4); return; }
         primed = 1;
     }
     u32 n = avail < want ? avail : want;
@@ -458,10 +461,87 @@ static void audio_pull(void *u, Uint8 *out, int len) {
         memset(o + n, 0, (size_t)(want - n) * 4);
         primed = 0;
         extern volatile int g_menu_open;
+#ifdef __ANDROID__
+        if (g_frame > 120 && !g_menu_open) n_spu_underruns++;   /* no logging: this is AAudio's real-time callback */
+#else
         if (g_frame > 120 && !g_menu_open) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
+#endif
     }
 }
 
+#ifdef __ANDROID__
+/* ---- Android: an AAudio stream pulls from the ring. A lost device (headphones out, Bluetooth
+ * gone) ends the stream: a small thread opens a new one. The app pauses it (spu2_android_pause). */
+#include <aaudio/AAudio.h>
+#include <pthread.h>
+static AAudioStream *as;
+static pthread_mutex_t as_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int as_lost, as_paused;
+static aaudio_data_callback_result_t as_pull(AAudioStream *s, void *u, void *data, int32_t n) {
+    (void)s; (void)u;
+    ring_pull((u32 *)data, (u32)n);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+static void as_error(AAudioStream *s, void *u, aaudio_result_t e) { (void)s; (void)u; (void)e; as_lost = 1; }   /* not here: AAudio forbids closing in its callback */
+static int as_open(void) {   /* under as_lock */
+    AAudioStreamBuilder *b;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return 0;
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(b, 2);
+    AAudioStreamBuilder_setSampleRate(b, RATE);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setDataCallback(b, as_pull, NULL);
+    AAudioStreamBuilder_setErrorCallback(b, as_error, NULL);
+    aaudio_result_t r = AAudioStreamBuilder_openStream(b, &as);
+    AAudioStreamBuilder_delete(b);
+    if (r != AAUDIO_OK) {   /* as_watch retries every 200 ms: log the first failure and every 300th (once a minute) */
+        static unsigned fails;
+        as = NULL;
+        if (fails++ % 300 == 0) LOG("spu2: cannot open audio output (%s), try %u\n", AAudio_convertResultToText(r), fails);
+        return 0;
+    }
+    pull_flush = 1;
+    if (!as_paused && (r = AAudioStream_requestStart(as)) != AAUDIO_OK) {
+        LOG("spu2: audio output would not start (%s)\n", AAudio_convertResultToText(r));
+        AAudioStream_close(as); as = NULL; return 0;   /* the watcher tries again */
+    }
+    LOG("spu2: audio out %d Hz stereo (AAudio, %d frames per burst)\n", AAudioStream_getSampleRate(as), AAudioStream_getFramesPerBurst(as));
+    return 1;
+}
+static void *as_watch(void *arg) {
+    (void)arg;
+    for (;;) {
+        usleep(200000);
+        if (!as_lost && as && AAudioStream_getState(as) != AAUDIO_STREAM_STATE_DISCONNECTED) continue;
+        pthread_mutex_lock(&as_lock);
+        if (as) { AAudioStream_close(as); as = NULL; LOG("spu2: audio output lost: opening it again\n"); }
+        as_lost = 0;
+        as_open();   /* fails: tried again in 200 ms */
+        pthread_mutex_unlock(&as_lock);
+    }
+    return NULL;
+}
+/* the app goes to the background (1) or comes back (0); the sound mixed before is dropped */
+void spu2_android_pause(int on) {
+    pthread_mutex_lock(&as_lock);
+    as_paused = on;
+    if (as) {
+        if (on) AAudioStream_requestPause(as);
+        else { pull_flush = 1; if (AAudioStream_requestStart(as) != AAUDIO_OK) as_lost = 1; }   /* the watcher opens a new one */
+    }
+    pthread_mutex_unlock(&as_lock);
+}
+void spu2_init(void) {
+    const char *w = getenv("SPU_WAV");
+    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
+    if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
+    pthread_mutex_lock(&as_lock); as_open(); pthread_mutex_unlock(&as_lock);
+    pthread_t t; pthread_create(&t, NULL, as_watch, NULL);
+}
+#else
+#include <SDL.h>
+static void audio_pull(void *u, Uint8 *out, int len) { (void)u; ring_pull((u32 *)out, (u32)len / 4); }
 void spu2_init(void) {
     const char *w = getenv("SPU_WAV");
     if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
@@ -475,6 +555,7 @@ void spu2_init(void) {
     SDL_PauseAudioDevice(dev, 0);
     LOG("spu2: audio out 48 kHz stereo (SDL %s, %d frames per pull)\n", SDL_GetCurrentAudioDriver(), got.samples);
 }
+#endif
 #endif
 
 void spu2_stats(void) {
