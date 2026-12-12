@@ -34,6 +34,8 @@ v1.0.3 then v1.0.4 over it with the launcher (Windows), and a fresh setup in WSL
 All 8 Freeride levels, ProQuest, Session, the park editor and the menus ran 12200
 turbo frames each with no missing code. Window fit measured with simulated work
 areas (1366x728, 1280x680, 1024x728, 1920x1040): always inside, 4:3 or 16:9 kept.
+The release also has the Android port (merged 2026-12-12): setup's "Also make the
+Android game file" option (see "Android, steps 3-6").
 
 ## State (2026-11-24): v0.2.0 published, installs through RecompLauncher
 v0.2.0 (full release, Latest, tag at 2a0c8ad) replaces the launcher window
@@ -189,7 +191,7 @@ are older snapshots, kept for history.
   picks X11/XWayland).
 
 ## Android, step 1 (2026-12-11): arm64, no picture
-Branch claude/android. Plan: android-plan.md (git-ignored, project folder).
+Merged into main 2026-12-12 (68dde80). Plan: android-plan.md (git-ignored, project folder).
 - The app's `libbmx2.so` (runtime, NDK r30: android/build_app.sh) holds no game
   code. `libgame.so` (gen/, gen_iop/, runtime/vu.c; android/build_game.sh, only
   llvm-mingw's clang + ld.lld, no NDK) is made on the player's PC and loaded
