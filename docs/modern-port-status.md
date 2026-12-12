@@ -1,0 +1,66 @@
+# Modern port status
+
+Where the Dave Mirra Freestyle BMX 2 recomp stands against `docs/modern-port-checklist.md` (the checklist shared
+by all the recomps). Section numbers match the checklist. Status as of 2026-12-12: release v1.0.5 (main f848cf6)
+plus the commits after it (not released). From `bmx2recomp/NOTES.md`, `bmx2recomp/runtime/` and `launcher/`.
+"Not found" means a search did not find it, not that it is proven absent. A section is done only when every
+acceptance item in the checklist passes; most items have not been run.
+
+| Mark | Meaning |
+|------|---------|
+| Done | Built and checked. |
+| Partial | Some of the section exists. The "Missing" column lists the rest. |
+| None | Not started, or not found. |
+
+## P0
+
+| # | Section | Status | Have | Missing |
+|---|---------|--------|------|---------|
+| 1 | Settings menu | Partial | Overlay menu (`menu.c`, Esc or Back+Start, pauses the game): Display (widescreen, picture shape, filter, fullscreen, vsync, 3D resolution), Sound (volume), Controls (Player 1, Player 2, vibration), Exit game; changes written to `bmx2.ini` atomically | Apply / Revert / Reset on every page; mouse use; Saves and Performance pages; rebinding in the menu (only in RecompLauncher); F1 key |
+| 2 | Graphics API | Partial | OpenGL 3.3 on Windows and Linux, OpenGL ES 3.2 on Android; GS translated to batched GPU draws; texture cache; GS blending, wrap and masks in shaders; runs seen on NVIDIA, on AMD under WSLg and on an Intel laptop | Vulkan; a pipeline cache (GL compiles at start); alt-tab / hot-plug counts; a check on each GPU maker at the current version |
+| 3 | Display and window | Partial | Windowed, borderless fullscreen, window size, vsync at the monitor's refresh rate (high-refresh vsync), `frame_limit`, two-chip laptop handling | Exclusive fullscreen; monitor picker by name; adaptive vsync; frame cap in 1 fps steps; VRR and HDR not checked |
+| 4 | Resolution scaling | Partial | Internal resolution 1x to 4x (`scale`, live from the menu); present filter nearest or smooth (area filter: up to 16 bilinear taps per window pixel, so 2x-4x is supersampling); plain bilinear only through the debug switch `GS_PRESENT_BILINEAR=1`; sprite-edge fix for lines in menus and the sky above 1x | 8x and "match output"; bilinear, sharp-bilinear and FSR 1 as settings; 2D (HUD, text, FMV) scaled apart from 3D; seam checks at 8x; FSR 2/3, DLSS, XeSS (P2, need motion vectors) |
+| 5 | Widescreen | Partial | Hor+ 16:9 by a hook on the camera aspect (fn 11dfd0); frustum culling widened (hook on fn 101068); per-camera setting so a change waits for the next race | 21:9 and 32:9; HUD anchoring (HUD is stretched); FMV pillarbox; FOV slider |
+| 9 | Save files | Partial | Card as host files (`memcard\mc0\`); a truncating rewrite of a file is staged and replaces it at Close (flush, then write-through on Windows, fsync and rename on POSIX), so a failed save keeps the old file; in-place writes (`r+b`) are not staged; one writer only; `tools/test_mc.c` | Folder under the user profile (cards sit in the game folder); last 3 backups; card image import and export; the 50-kill test |
+| 10 | Controllers | Partial | SDL3 pads on Windows (XInput, PlayStation, Switch), SDL2 on Linux; keyboard; Player 1 / Player 2 settings; rumble with retry; key and mouse-button rebinding for Player 1 through RecompLauncher (`key_*`) | Pad button remapping; deadzone and curve settings; pause on unplug; glyphs; mouse axes |
+| 11 | Optimizations | Partial | Full speed in real time; VU1 recompiled with clamp analysis; EE, VU and GS stages on 3 threads; SSE upper ops; 4x + widescreen worst frame 17.2 ms (2026-11-21) | Frame-time graph; 99th percentile record; 4x at 3440x1440 not measured at 60 fps |
+| 13 | Skip intro (the P0 item) | Partial | `skip_intro` on or off (presses Start on the 3 boot movies only); Cool Stuff movies still play | `after_first` / `always` / `never`, with `after_first` the default and a first-launch flag |
+| 14 | Disc handling | Partial | `.bin`/`.cue`, `.iso`, `.chd` (libchdr); serial check (SLUS-20159, exit code BAD_DISC); Redump dump listed in `recomplauncher.json`; game files extracted once and again only when the image fingerprint or the recompiler inputs change | A hash check against the dump; distinct messages for a bad and a modified dump |
+| 15 | Logging and crashes | Partial | `bmx2.log` plus the last 2 runs (`bmx2.1.log`, `bmx2.2.log`) kept by the launcher; launcher errors shown where they can be seen; RecompLauncher's Logs button opens the log folder | 10 logs; log levels; minidump and crash dialog; "Open log folder" and "Copy log" in the in-game menu; user names stripped |
+| 16 | Regression tests | Partial | `--turbo`, `--frames`, `PAD_SCRIPT`, `MENU_TEST`, `GS_SHOT` frame ranges, `VU_CHECK`, ProQuest route, 12200-frame level crawls, `launcher/test_launcher.py` | Stored golden images with a compare tool; a replay per level or mode; a frame-time gate |
+| 17 | Config versioning | Partial | `bmx2.ini` written atomically; old pad settings moved to `pad1` / `pad2` once (v1.0.2); `volume` clamped to 0-100; out-of-range `scale` ignored | A version line; step migrations with a backup; clamping of every value; a warning on a bad file |
+| 18 | Licences | Partial | Project `LICENSE`; libchdr, rl_achievements, cJSON, rcheevos, lzma and zstd licence files in `third_party/`; Android notices (`android/notices.py`) | One `THIRD_PARTY_LICENSES` file in the release zip; an About page |
+
+## P1 and P2
+
+| # | Section | Status | Have | Missing |
+|---|---------|--------|------|---------|
+| 6 | Anti-aliasing | Partial | Supersampling through 3D resolution and the area filter | FXAA or SMAA on the 3D layer only. MSAA was rejected: the shadow volumes count layers with exact per-pixel colour wrap, which a multisample resolve would average |
+| 12 | Audio | Partial | Master volume (`volume`, menu); waveOut with recovery on Windows, SDL2 on Linux, AAudio on Android | Music and effects volumes; device picker; latency setting |
+| 13 | Quality-of-life | Partial | Clean Exit in the menu; pause menu; debug captures (`GS_DUMP_KEY` F9, `GS_SHOT_WINDOW`) | Fast-forward key; a player screenshot key at output resolution; accessibility options |
+| 19 | Packaging and updates | Partial | Release zip (one folder, its own Python), RecompLauncher manifest and catalog entry, update through the launcher, settings and saves kept across updates | A version in the window title and an About page; saves outside the install folder |
+| 20 | Linux and Steam Deck | Partial | Native Linux build (checked under WSL); Android build | A run on a real Linux PC; Steam Deck preset and test; XDG paths |
+| 29 | Platform integration | Partial | Achievements (`achievements.json`, rl_achievements / rcheevos) | Rich presence; Steam Input |
+| 23 | Texture replacement | Partial | The F9 debug capture dumps one frame's decoded textures as PPM files | Hashing, a pack folder, loading replacements |
+| 7, 8, 21, 22, 24–28 | ReShade, RT, latency, patch database, localization, mods, photo mode, frame generation, online | None | — | — |
+
+## Play coverage
+
+- By hand: about 26 minutes by the user at v1.0.0; no faults found.
+- Scripted (v1.0.4): all 8 Freeride levels, ProQuest, Session, the park editor and the menus, 12200 turbo frames
+  each, no missing code.
+- Android: plays on a Pixel 6 (release 0.1.3).
+- Not done: a full ProQuest career from start to finish.
+
+## Work list
+
+In this order.
+
+1. Resolution scaling (4): up to 8x and match output; bilinear, sharp-bilinear, FSR 1; 2D apart from 3D; seams;
+   a motion-vector study before any FSR 2/3, DLSS or XeSS work. Any AA or upscaler must keep the shadow wrap exact.
+2. Config versioning (17).
+3. `skip_intro = after_first` (13).
+4. Save backups: the newest 3 per file, from MH2's `mhrecomp/runtime/mc.c` design (9).
+5. Licence file and About page (18).
+6. Logging (15): 10 logs, "Open log folder".
+7. Widescreen 21:9 and 32:9, HUD anchoring (5, large).
