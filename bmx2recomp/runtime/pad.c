@@ -307,20 +307,64 @@ static void gamepad_in(pad_in *p, const xi_state *x);
 static int intro_movie = -1;   /* -1 boot, 1 intro movie open, 0 intro over */
 static int intro_last;         /* the open movie is INTRO.PSS */
 static u64 intro_opened;       /* frame the open movie was opened */
+static int intro_shown;        /* frames INTRO.PSS put out decoded pictures (it really played) */
+static int intro_left;         /* the player pressed a button at the title after that */
+static u64 intro_decodes_seen; /* g_ipu_decodes at the last frame sample (taken again at each movie open) */
+/* skip_intro = after_first: the first launch plays the boot movies. Once INTRO.PSS really played
+   (60 frames with decoded output) and the player left its title with a button press (intro_over),
+   intro_seen = 1 goes into bmx2.ini (deleting that line plays them once more). Written once a run,
+   at once: a small file, on the EE thread. A failed write is tried again when the game ends.
+   Without a bmx2.ini (development runs) nothing is kept. */
+static int intro_save_pending;
+static int intro_save(void) {
+    int config_save(const char *const *keys, const char *const *vals, int nkeys);
+    const char *k[] = { "intro_seen" }, *v[] = { "1" };
+    int ok = config_save(k, v, 1);
+    LOG(ok ? "pad: intro movies played once: later starts skip them (skip_intro = after_first)\n"
+           : intro_save_pending ? "pad: intro_seen could not be written at exit either: the next start plays the intro movies again\n"
+           : "pad: intro movies played once, but intro_seen could not be written now: trying again when the game ends\n");
+    return ok;
+}
+static void intro_save_at_exit(void) { if (intro_save_pending) intro_save(); }
+/* The title is taken as left when INTRO.PSS stops 30 frames after a button press there. Accepted
+   leftover: a 31-frame IPU stall right after a press that did not leave the title also counts; the
+   player then saw the whole intro, and the next start only skips what was seen. (Card requests were
+   tried as a firmer sign: the game polls the card on the title screen too.) */
+static void intro_over(void) {
+    if (intro_movie == 0) return;
+    intro_movie = 0;
+    if (g_cfg.skip_intro == SKIP_INTRO_AFTER_FIRST && !g_cfg.intro_seen && intro_left) {
+        g_cfg.intro_seen = 1;
+        if (!intro_save()) { intro_save_pending = 1; atexit(intro_save_at_exit); }
+    }
+}
+static int intro_skip(void) {
+    return g_cfg.skip_intro == SKIP_INTRO_ALWAYS || (g_cfg.skip_intro == SKIP_INTRO_AFTER_FIRST && g_cfg.intro_seen);
+}
 void pad_movie_opened(const char *nm) {
     if (g_log_pad) LOG("pad: movie %s opened at frame %llu\n", nm, (unsigned long long)g_frame);
     if (intro_movie == 0) return;
     const char *b = strrchr(nm, '\\'); b = b ? b + 1 : nm;
     if (!_strnicmp(b, "ACCLAIM.PSS", 11) || !_strnicmp(b, "ZINTRO.PSS", 10) || !_strnicmp(b, "INTRO.PSS", 9)) {
+        extern u64 g_ipu_decodes;
         intro_movie = 1; intro_last = !_strnicmp(b, "INTRO.PSS", 9); intro_opened = g_frame;
-    } else intro_movie = 0;
+        intro_decodes_seen = g_ipu_decodes;   /* output before this movie does not count for it */
+    } else intro_over();
 }
-static int intro_press(void) {
-    extern u64 g_ipu_last_frame;
+/* player: the buttons player 1 holds this frame (before any pulse of ours) */
+static int intro_press(int player) {
+    extern u64 g_ipu_last_frame, g_ipu_decodes;
     if (intro_movie != 1) return 0;
+    int out = g_ipu_decodes != intro_decodes_seen;    /* decoded output came out since the last sample */
+    intro_decodes_seen = g_ipu_decodes;
     int decoded = g_ipu_last_frame > intro_opened;             /* this movie has decoded a picture */
-    if (decoded && g_frame - g_ipu_last_frame < 10) return g_cfg.skip_intro && (g_frame & 4);
-    if (decoded && intro_last && g_frame - g_ipu_last_frame > 30) intro_movie = 0;
+    if (decoded && g_frame - g_ipu_last_frame < 10) {
+        if (intro_last && out) intro_shown++;          /* a frame of INTRO.PSS counts only with decoded output */
+        /* INTRO.PSS loops at the title until the player presses a button (intro_over) */
+        if (intro_last && intro_shown >= 60 && player) intro_left = 1;
+        return intro_skip() && (g_frame & 4);
+    }
+    if (decoded && intro_last && g_frame - g_ipu_last_frame > 30) intro_over();
     return 0;
 }
 
@@ -355,7 +399,7 @@ static int read_host(int port, pad_in *p) {
     }
 
     if (s >= 0 && xs_ok[s]) gamepad_in(p, &xs[s]);
-    if (intro_press()) p->buttons |= B_START;
+    if (intro_press(p->buttons)) p->buttons |= B_START;
     return 1;
 }
 

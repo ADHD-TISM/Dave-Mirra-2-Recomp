@@ -143,12 +143,13 @@
     },
     {
       "id": "intro", "label": "Intro movies", "group": "Game",
-      "help": "The start-up movies. The Acclaim and Z-Axis logos still show for 2 seconds each.",
+      "help": "The start-up movies. When skipped, the Acclaim and Z-Axis logos still show for 2 seconds each. Movies in Cool Stuff always play.",
       "choices": [
-        { "label": "Play them", "set": { "skip_intro": "0" } },
-        { "label": "Skip them", "set": { "skip_intro": "1" } }
+        { "label": "Play once, then skip", "set": { "skip_intro": "after_first" } },
+        { "label": "Always play", "set": { "skip_intro": "0" } },
+        { "label": "Always skip", "set": { "skip_intro": "1" } }
       ],
-      "defaults": { "skip_intro": "0" }
+      "defaults": { "skip_intro": "after_first" }
     },
     {
       "id": "volume", "label": "Volume", "group": "Game",

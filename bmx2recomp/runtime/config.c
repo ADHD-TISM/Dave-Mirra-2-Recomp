@@ -11,7 +11,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 
 bmx2_cfg g_cfg = {
     .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
-    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1,
+    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1, .skip_intro = SKIP_INTRO_AFTER_FIRST,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
         [CFG_START] = { VK_RETURN }, [CFG_SELECT] = { VK_BACK, VK_RSHIFT },
@@ -96,7 +96,16 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "gs_thread")) g_gs_thread_cfg = as_bool(v);
     else if (!_stricmp(k, "gamepad")) g_cfg.gamepad = as_bool(v);
     else if (!_stricmp(k, "widescreen")) g_cfg.widescreen = as_bool(v);
-    else if (!_stricmp(k, "skip_intro")) g_cfg.skip_intro = as_bool(v);
+    else if (!_stricmp(k, "skip_intro")) {
+        if (!_stricmp(v, "after_first")) g_cfg.skip_intro = SKIP_INTRO_AFTER_FIRST;
+        else if (!_stricmp(v, "always") || as_bool(v)) g_cfg.skip_intro = SKIP_INTRO_ALWAYS;
+        else {   /* never, and anything else, as the old on/off reading had it ("0 # a comment" stays off) */
+            g_cfg.skip_intro = SKIP_INTRO_NEVER;
+            if (_stricmp(v, "never") && _stricmp(v, "0") && _stricmp(v, "off") && _stricmp(v, "false") && _stricmp(v, "no"))
+                LOG("bmx2.ini line %d: skip_intro \"%s\" read as never (after_first, always or never)\n", line, v);
+        }
+    }
+    else if (!_stricmp(k, "intro_seen")) g_cfg.intro_seen = as_bool(v);
     else if (!_stricmp(k, "rumble")) g_cfg.rumble = as_bool(v);
     else if (!_stricmp(k, "pad1")) { g_cfg.pad1 = _stricmp(v, "keyboard") != 0; pad1_given = 1; }
     else if (!_stricmp(k, "pad2")) {

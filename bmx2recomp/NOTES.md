@@ -29,6 +29,14 @@ Checklist and status: `docs/modern-port-checklist.md`, `docs/modern-port-status.
 - Test harness (scratch, not in the repo): the game reads bmx2.ini from the disc folder, so test
   runs write a temporary disc\bmx2.ini (gamepad = 0, volume = 5) and pass --scale.
 
+## Known limits
+- skip_intro = after_first (2026-12-12): a 31-frame IPU stall right after a title press that does
+  not leave the title can save the first-launch flag (intro_seen = 1) early, so the intro is skipped
+  one launch sooner than intended. Codex rated it Medium; it was accepted, not fixed (the player has
+  then seen the whole intro). Card requests were tried as a firmer "title left" sign, but the game
+  polls the card on the title screen too.
+- FSR 1 is not offered: branch claude/fsr1-wip, see its NOTES.md "FSR 1 swap stall".
+
 ## State (2026-11-30): v1.0.0, complete
 The user played by hand (about 26 minutes, what was played not recorded)
 and found everything working; the log had no warning lines. v0.2.5 moved
