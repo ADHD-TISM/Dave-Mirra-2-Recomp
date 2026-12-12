@@ -99,9 +99,11 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "skip_intro")) {
         if (!_stricmp(v, "after_first")) g_cfg.skip_intro = SKIP_INTRO_AFTER_FIRST;
         else if (!_stricmp(v, "always") || as_bool(v)) g_cfg.skip_intro = SKIP_INTRO_ALWAYS;
-        else if (!_stricmp(v, "never") || !_stricmp(v, "0") || !_stricmp(v, "off") || !_stricmp(v, "false") || !_stricmp(v, "no"))
+        else {   /* never, and anything else, as the old on/off reading had it ("0 # a comment" stays off) */
             g_cfg.skip_intro = SKIP_INTRO_NEVER;
-        else LOG("bmx2.ini line %d: skip_intro must be after_first, always or never, not \"%s\"\n", line, v);
+            if (_stricmp(v, "never") && _stricmp(v, "0") && _stricmp(v, "off") && _stricmp(v, "false") && _stricmp(v, "no"))
+                LOG("bmx2.ini line %d: skip_intro \"%s\" read as never (after_first, always or never)\n", line, v);
+        }
     }
     else if (!_stricmp(k, "intro_seen")) g_cfg.intro_seen = as_bool(v);
     else if (!_stricmp(k, "rumble")) g_cfg.rumble = as_bool(v);

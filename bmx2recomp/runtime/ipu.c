@@ -312,6 +312,7 @@ static void out_qw(const void *p) {
     }
     memcpy(ipu.out[(ipu.out_head + ipu.out_qw) % OUT_MAX], p, 16);
     ipu.out_qw++;
+    { extern u64 g_ipu_decodes; g_ipu_decodes++; }   /* decoded output reached the FIFO (pad.c skip_intro) */
     out_drain();
 }
 static void out_bytes(const u8 *p, int n) { for (int k = 0; k < n; k += 16) out_qw(p + k); }
@@ -674,6 +675,7 @@ static void reset(void) {
 
 /* ---- EE interface -------------------------------------------------------- */
 u64 g_ipu_last_frame;   /* frame of the newest IPU command (a movie is playing) */
+u64 g_ipu_decodes;      /* quadwords of decoded output put in the FIFO (pad.c skip_intro) */
 void ipu_write_cmd(u32 v) {
     g_ipu_last_frame = g_frame;
     if (ipu.busy) { LOG("ipu: command %08x written while busy with %08x\n", v, ipu.cmd); return; }
