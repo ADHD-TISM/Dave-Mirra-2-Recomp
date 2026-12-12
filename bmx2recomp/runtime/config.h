@@ -9,7 +9,8 @@ enum { CFG_UP, CFG_DOWN, CFG_LEFT, CFG_RIGHT, CFG_START, CFG_SELECT, CFG_CROSS, 
        CFG_RS_UP, CFG_RS_DOWN, CFG_RS_LEFT, CFG_RS_RIGHT, CFG_NKEYS };
 
 typedef struct {
-    int scale;              /* internal resolution 1..4 (0 = leave the command line's) */
+    int scale;              /* internal resolution 1..8 (0 = leave the command line's) */
+    int scale_match;        /* scale = match: the internal resolution follows the picture's size on screen */
     int window_w, window_h; /* client size; 0 = default */
     int fullscreen;         /* borderless on the chosen monitor */
     int skip_intro;         /* 1 = press Start for the player during the boot movies */

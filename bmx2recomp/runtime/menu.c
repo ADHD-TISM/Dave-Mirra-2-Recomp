@@ -22,6 +22,8 @@ void gsgl_set_fullscreen(int on);
 void gsgl_recheck_vsync(void);
 void gsgl_request_scale(int s);
 int gsgl_scale(void);
+int gsgl_scale_max(void);
+int gsgl_scale_setting(void);   /* 1..8, or 0 = match the window */
 void gs_present_again(void);
 int pad_menu_buttons(void);
 void pad_rumble_stop(void);
@@ -60,7 +62,9 @@ static void value_text(int i, char *out, size_t n) {
     case IT_FILTER: snprintf(out, n, "%s", g_cfg.smooth ? "Smooth" : "Sharp pixels"); break;
     case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
-    case IT_SCALE: snprintf(out, n, "%dx%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : ""); break;
+    case IT_SCALE: { int s = gsgl_scale_setting();
+                     if (!s) snprintf(out, n, "Match window (now %dx)", gsgl_scale());
+                     else snprintf(out, n, "%dx%s", s, s == 1 ? " (PS2)" : ""); break; }
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
@@ -75,7 +79,7 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "stretch" : "4:3"); break;
     case IT_FILTER: snprintf(out, n, "%s", g_cfg.smooth ? "smooth" : "nearest"); break;
     case IT_FULL: snprintf(out, n, "%d", gsgl_is_fullscreen()); break;
-    case IT_SCALE: snprintf(out, n, "%d", gsgl_scale()); break;
+    case IT_SCALE: { int s = gsgl_scale_setting(); if (!s) snprintf(out, n, "match"); else snprintf(out, n, "%d", s); break; }
     case IT_VOLUME: snprintf(out, n, "%d", g_spu_volume); break;
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "gamepad1" : "keyboard"); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 ? "gamepad" : "off"); break;
@@ -92,7 +96,15 @@ static void change(int i, int dir) {
     case IT_FILTER: g_cfg.smooth = !g_cfg.smooth; break;
     case IT_FULL: gsgl_set_fullscreen(!gsgl_is_fullscreen()); break;
     case IT_VSYNC: g_cfg.vsync = !g_cfg.vsync; gsgl_recheck_vsync(); break;
-    case IT_SCALE: { int s = gsgl_scale() + dir; if (s < 1) s = 4; if (s > 4) s = 1; gsgl_request_scale(s); break; }
+    case IT_SCALE: {   /* 1x .. 8x, then Match window (position 9) */
+        int top = gsgl_scale_max() + 1;      /* Match window comes after the GPU's highest scale */
+        int s = gsgl_scale_setting();
+        if (s > top - 1) s = top - 1;        /* a setting above this GPU's highest counts as the highest */
+        int p = (s ? s : top) + dir;
+        if (p < 1) p = top;
+        if (p > top) p = 1;
+        gsgl_request_scale(p == top ? 0 : p);   /* 0: gs_gl.c present picks the scale for the window */
+        break; }
     case IT_VOLUME: { int v = g_spu_volume + dir * 10; if (v < 0) v = 0; if (v > 100) v = 100;
                       if (v == g_spu_volume) return; g_spu_volume = v; break; }
     case IT_PAD1: g_cfg.pad1 = !g_cfg.pad1; break;

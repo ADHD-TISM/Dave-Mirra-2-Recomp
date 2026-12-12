@@ -33,6 +33,8 @@ void gsgl_set_fullscreen(int on) { (void)on; }
 void gsgl_recheck_vsync(void) {}
 void gsgl_request_scale(int s) { (void)s; }
 int gsgl_scale(void) { return 1; }
+int gsgl_scale_max(void) { return 1; }
+int gsgl_scale_setting(void) { return 1; }
 int gsgl_has_focus(void) { return 0; }
 void gsgl_watch_program(void) {}
 volatile int g_dump_presents; int g_dump_log_was;

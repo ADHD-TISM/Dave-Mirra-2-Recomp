@@ -20,7 +20,7 @@ built on your PC from your own disc image, in
 - Music, sound effects and movie sound.
 - Keyboard and Xbox-style gamepads; PlayStation 4 and 5, Switch Pro and
   other pads through SDL3 (not tested with those pads yet).
-- Higher internal resolution (2x to 4x), windowed or borderless fullscreen.
+- Higher internal resolution (2x to 8x, or matched to the window), windowed or borderless fullscreen.
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
 (destination alpha test, dithering, some blend factors) are left out or

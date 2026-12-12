@@ -52,7 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 # The project's online home (GitHub "owner/name"). Empty while it is not published:
 # the launcher then uses the bmx2recomp folder next to it and Update says so.
 REPO = "ADHD-TISM/Dave-Mirra-2-Recomp"
-LAUNCHER_VERSION = "15"
+LAUNCHER_VERSION = "16"
 
 GAME_NAME = "Dave Mirra Freestyle BMX 2"
 GAME_SERIAL = "SLUS-20159"
@@ -1457,8 +1457,9 @@ SETTINGS = [
      "Player 2 (Multiplayer): gamepad = the next gamepad (the first one when player 1 is the keyboard), off"),
     ("skip_intro", "Gameplay", "Skip intro movies", "bool", B01, "0",
      "1 = skip the start-up movies (Acclaim and Z-Axis logos still show 2 s each); movies in Cool Stuff still play"),
-    ("scale", "Video", "Internal resolution", "choice", ["1", "2", "3", "4"], "2",
-     "Internal 3D resolution: 1 = original PS2, 2-4 = sharper, with smoother edges (supersampled with the smooth filter; more GPU work)"),
+    ("scale", "Video", "Internal resolution", "choice", ["1", "2", "3", "4", "5", "6", "7", "8", "match"], "2",
+     "Internal 3D resolution: 1 = original PS2, 2-8 = sharper, with smoother edges (supersampled with the smooth filter; more GPU work); "
+     "match = enough for the picture's size on screen (7x at 1440 lines)"),
     ("window_size", "Video", "Window size", "combo", ["auto", "640x480", "960x720", "1280x960", "1600x1200",
                                                       "1280x720", "1920x1080"], "auto",
      "Window size in pixels (WxH). auto = 1280x960 (1280x720 with widescreen), made smaller if the screen is"),

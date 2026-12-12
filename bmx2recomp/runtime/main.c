@@ -302,7 +302,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--log-spu") && i + 1 < argc) g_log_spu = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--log-pad")) { extern int g_log_pad; g_log_pad = 1; }
         else if (!strcmp(argv[i], "--no-window")) show_window = 0;
-        else if (!strcmp(argv[i], "--scale") && i + 1 < argc) { gs_scale = atoi(argv[++i]); scale_given = 1; }
+        else if (!strcmp(argv[i], "--scale") && i + 1 < argc) {   /* 1-8, or match (follows the window) */
+            i++; scale_given = 1;
+            if (!strcmp(argv[i], "match")) { gs_scale = 2; scale_given = 2; } else gs_scale = atoi(argv[i]);
+        }
         else if (!strcmp(argv[i], "--image") && i + 1 < argc) {
             /* made absolute now: the disc folder below becomes the current directory */
             /* UTF-8 paths (bmx2.manifest) can pass MAX_PATH bytes sooner; a result that did not fit keeps argv */
@@ -329,7 +332,8 @@ int main(int argc, char **argv) {
         const char *mode = getenv("RECOMPLAUNCHER_MODE");
         if (mode && !strcmp(mode, "bigpicture")) g_cfg.fullscreen = 1;
     }
-    if (g_cfg.scale && !scale_given) gs_scale = g_cfg.scale;
+    if (scale_given) g_cfg.scale_match = scale_given == 2;   /* the command line wins over bmx2.ini */
+    else if (g_cfg.scale) gs_scale = g_cfg.scale;
     if (!g_cfg.frame_limit) g_turbo = 1;
     hw_init();
     { void ipu_init(void); ipu_init(); }

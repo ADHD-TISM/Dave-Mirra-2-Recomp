@@ -70,7 +70,12 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys);
 static int as_bool(const char *v) { return !_stricmp(v, "1") || !_stricmp(v, "on") || !_stricmp(v, "true") || !_stricmp(v, "yes"); }
 
 static void set(const char *k, char *v, int line) {
-    if (!_stricmp(k, "scale")) { int n = atoi(v); if (n >= 1 && n <= 4) g_cfg.scale = n; }
+    if (!_stricmp(k, "scale")) {
+        int n = atoi(v);
+        if (!_stricmp(v, "match")) { g_cfg.scale_match = 1; g_cfg.scale = 0; }
+        else if (n >= 1 && n <= 8) { g_cfg.scale = n; g_cfg.scale_match = 0; }
+        else LOG("bmx2.ini line %d: scale must be 1 to 8 or match, not \"%s\"\n", line, v);
+    }
     else if (!_stricmp(k, "window_size")) {
         int w, h;
         if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) { g_cfg.window_w = w; g_cfg.window_h = h; }
