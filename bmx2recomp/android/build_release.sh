@@ -35,6 +35,6 @@ OUT=$O/$APP_ID-$VERSION.apk
 "$BT/apksigner.bat" verify --print-certs "$OUT" > $O/work/verify.txt || { echo "the signature does not verify"; rm -f "$OUT"; exit 1; }
 head -3 $O/work/verify.txt
 # nothing of the game may be inside
-unzip -l "$OUT" | grep -iE 'libgame|SLUS|\.bin|\.chd|pack' && { echo "GAME FILES IN THE APK: do not publish"; exit 1; }
+unzip -l "$OUT" | grep -iE 'libgame|SLUS|\.bin|\.chd|\.iso|pack' && { echo "GAME FILES IN THE APK: do not publish"; rm -f "$OUT"; exit 1; }
 unzip -l "$OUT" | grep -q 'assets/NOTICES.txt' || { echo "the licence notices are not in the APK"; rm -f "$OUT"; exit 1; }
 echo "built $OUT"

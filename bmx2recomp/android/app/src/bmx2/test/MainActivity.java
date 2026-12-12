@@ -75,7 +75,10 @@ public class MainActivity extends Activity {
         String done = busy == null && result != null ? result + "\n\n" : "";   // the last import's result
         if (!debug(this)) {   // the release: only what a player needs
             String last = tail(text(new File(getExternalFilesDir(null), "log.txt")), 3);
-            out.setText(done + (busy != null ? busy : p != null ? "Game pack ready. Press Play." : "No game pack yet. Make one with the PC launcher (Also make the Android game file), copy it to this phone, then press Import a game pack.")
+            String none = Pack.stale(this) >= 0
+                ? "Your game pack was made for an older version of this app. Make it again with the newest PC setup (Also make the Android game file), copy it to this phone, then press Import a game pack."
+                : "No game pack yet. Make one with the PC launcher (Also make the Android game file), copy it to this phone, then press Import a game pack.";
+            out.setText(done + (busy != null ? busy : p != null ? "Game pack ready. Press Play." : none)
                 + (last.startsWith("RUN FAILED") ? "\n\nThe last start failed:\n" + last : ""));
             return;
         }

@@ -28,6 +28,8 @@
 /bmx2recomp/android/**/*.keystore
 /bmx2recomp/android/**/*.bin
 /bmx2recomp/android/**/*.chd
+/bmx2recomp/android/**/*.iso
+/bmx2recomp/android/**/*.cue
 /bmx2recomp/android/**/SLUS_*
 !/bmx2recomp/gen_vu/
 /bmx2recomp/gen_vu/*

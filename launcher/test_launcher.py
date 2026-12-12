@@ -631,6 +631,14 @@ def test_prepare_android_failure_keeps_the_pc_game(d):
     check(any("Android game file not made: no clang for Android" in l for l in lines), lines)
 
 
+def test_prepare_android_disk_error_keeps_the_pc_game(d):
+    def full(P, C, disc, log, progress=None):
+        raise OSError(28, "No space left on device")
+    code, lines, calls = _prepare(False, android=True, make_android_pack=full)
+    check(code == 0 and lines[-1] == "progress 1.000 Already built", (code, lines))
+    check(any("Android game file not made:" in l and "No space left" in l for l in lines), lines)
+
+
 def test_prepare_builds_its_release_version(d):
     code, lines, calls = _prepare(True, release_tag=lambda: "v1.2.3", built_ok=lambda P, C: False)
     check(code == 0 and calls == [("project", "v1.2.3"), "generate", "compile"], calls)

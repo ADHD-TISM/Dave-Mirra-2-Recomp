@@ -142,13 +142,13 @@ JNIEXPORT jint JNICALL Java_bmx2_test_Native_run(JNIEnv *e, jclass c, jstring lo
     atexit(leave);
     char *l = dup_str(e, log);
     if (!freopen(l, "w", stderr)) return -1;
-    speed_path = dup_str(e, speed);
+    speed_path = speed ? dup_str(e, speed) : NULL;   /* NULL: the release build, no speed log */
     jsize n = (*e)->GetArrayLength(e, env);
     for (jsize i = 0; i < n; i++) putenv(dup_str(e, (jstring)(*e)->GetObjectArrayElement(e, env, i)));
     n = (*e)->GetArrayLength(e, args);
     char **v = calloc((size_t)n + 1, sizeof *v);
     for (jsize i = 0; i < n; i++) v[i] = dup_str(e, (jstring)(*e)->GetObjectArrayElement(e, args, i));
-    pthread_t t; pthread_create(&t, NULL, speed_thread, NULL);
+    if (speed_path) { pthread_t t; pthread_create(&t, NULL, speed_thread, NULL); }
     int r = bmx2_main((int)n, v);
     leave();
     return r;

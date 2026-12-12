@@ -1816,7 +1816,7 @@ def prepare(P, C, accept, log, android=False):
             try:   # optional: the PC game is ready either way, so a failure here is only reported
                 make_android_pack(P, C, disc, log,
                                   lambda d, n: say(0.96 + 0.03 * d / max(n, 1), "Making the Android game file (%d of %d files)" % (d, n)))
-            except Fail as e:
+            except (Fail, OSError) as e:   # OSError: a full disk, no permission, a compiler that will not start
                 log("Android game file not made: %s" % e)
                 say(0.99, "The Android game file was not made (see the log); the PC game is ready")
     if generated_ok(P, C, disc) and built_ok(P, C):

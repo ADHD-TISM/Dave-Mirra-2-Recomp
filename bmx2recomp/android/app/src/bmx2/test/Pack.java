@@ -41,6 +41,14 @@ final class Pack {
         return null;
     }
 
+    /** files/pack holds a pack made for another app version (an update changed it): its version, else -1 */
+    static int stale(Context c) {
+        File t = new File(dir(c), "pack.txt");
+        if (!t.exists()) return -1;
+        int a = abiOf(t);
+        return a != Native.abi() ? a : -1;
+    }
+
     static int abiOf(File f) {
         try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
             for (String l; (l = r.readLine()) != null; ) if (l.trim().startsWith("abi=")) return Integer.parseInt(l.trim().substring(4).trim());

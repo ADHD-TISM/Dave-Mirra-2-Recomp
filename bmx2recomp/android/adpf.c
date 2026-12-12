@@ -15,7 +15,7 @@
 #include <unistd.h>
 
 #define MAXT 8
-static int tids[MAXT], ntids;
+static int tids[MAXT], ntids, nsess;   /* nsess: the threads in the hint session (fixed at its start) */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 void plat_android_thread_started(void) {
@@ -55,10 +55,11 @@ static void start(void) {
     for (int i = 0; i < ntids; i++) { t32[i] = tids[i]; last[i] = cpu_ns(tids[i]); }
     void *m = gm();
     session = m ? cs(m, t32, (size_t)ntids, (int64_t)(ms * 1e6)) : NULL;
+    nsess = ntids;   /* a thread started later is not in the session: it is not reported */
     pthread_mutex_unlock(&lock);
     if (!session) { LOG("adpf: the phone refused a hint session\n"); return; }
     state = 1;
-    LOG("adpf: performance hints on: %d threads, target %.1f ms per frame\n", ntids, ms);
+    LOG("adpf: performance hints on: %d threads, target %.1f ms per frame\n", nsess, ms);
 }
 
 /* every vblank, on the EE thread (gs_gl.c gsgl_pump) */
@@ -66,7 +67,7 @@ void plat_android_frame(void) {
     if (state < 0) return;
     if (state == 0) { if (g_frame >= 30) start(); return; }   /* the graphics threads are up by then */
     long long busiest = 0;
-    for (int i = 0; i < ntids; i++) {
+    for (int i = 0; i < nsess; i++) {
         long long n = cpu_ns(tids[i]);
         if (n < 0) continue;
         if (n - last[i] > busiest) busiest = n - last[i];

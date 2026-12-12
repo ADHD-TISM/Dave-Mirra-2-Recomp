@@ -303,6 +303,11 @@ No SDL on Android (no download): the app's own Java and the NDK do it.
   - Checked: game_test.sh PASSED on the Pixel 6 with an ABI 2 pack (zip import, sound, pause,
     menu; 151 frames over 17 ms of 4438), no pack.new left, Licences screen shown; launcher tests
     56 of 56; Windows clang and WSL gcc syntax checks of gs_gl.c and spu2.c.
+- Second review's suggestions (after the branch went up): the launcher also catches OSError
+  from the Android pack (test, 57 of 57); the release says "made for an older version" for a
+  stale pack (Pack.stale); no speed log in the release (Native.run speed null); a rejected
+  release APK is deleted, .iso counts as a game file; .iso/.cue ignored under android/;
+  ADPF reports only the threads in its session. game_test.sh PASSED again (140 over 17 ms).
 - Pixel 6 results: game_test.sh PASSED (import 700 MB zip, AAudio 48 kHz, Home -> game
   frozen -> back -> runs, Back opens and closes the menu). The screen is 90 Hz: the game
   asks for the 60 Hz mode (GameActivity.sixtyHz); before that 454 of 4444 frames were

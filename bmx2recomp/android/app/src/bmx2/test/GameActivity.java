@@ -159,7 +159,8 @@ public class GameActivity extends Activity implements InputManager.InputDeviceLi
             if (extra != null) for (String x : extra.split(" ")) if (!x.isEmpty()) args.add(x);
             args.add("--image"); args.add(p.disc.getPath());
             args.add(dir.getPath());
-            int r = Native.run(new File(ext, "log.txt").getPath(), new File(ext, "speed.txt").getPath(), env.toArray(new String[0]), args.toArray(new String[0]));
+            String speed = MainActivity.debug(this) ? new File(ext, "speed.txt").getPath() : null;   // the speed log: test builds only
+            int r = Native.run(new File(ext, "log.txt").getPath(), speed, env.toArray(new String[0]), args.toArray(new String[0]));
             throw new IOException("the game ended at once (" + r + ")");   // run() ends the process when the game ends
         } catch (Throwable e) {
             Log.e(MainActivity.TAG, "game", e);
