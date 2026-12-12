@@ -307,20 +307,36 @@ static void gamepad_in(pad_in *p, const xi_state *x);
 static int intro_movie = -1;   /* -1 boot, 1 intro movie open, 0 intro over */
 static int intro_last;         /* the open movie is INTRO.PSS */
 static u64 intro_opened;       /* frame the open movie was opened */
+/* skip_intro = after_first: the first launch plays the boot movies; when the intro is over,
+   intro_seen = 1 goes into bmx2.ini (deleting that line plays them once more) */
+static void intro_over(void) {
+    if (intro_movie == 0) return;
+    intro_movie = 0;
+    if (g_cfg.skip_intro == SKIP_INTRO_AFTER_FIRST && !g_cfg.intro_seen) {
+        int config_save(const char *const *keys, const char *const *vals, int nkeys);
+        const char *k[] = { "intro_seen" }, *v[] = { "1" };
+        g_cfg.intro_seen = 1;
+        LOG("pad: intro movies played once: later starts skip them (skip_intro = after_first)\n");
+        config_save(k, v, 1);
+    }
+}
+static int intro_skip(void) {
+    return g_cfg.skip_intro == SKIP_INTRO_ALWAYS || (g_cfg.skip_intro == SKIP_INTRO_AFTER_FIRST && g_cfg.intro_seen);
+}
 void pad_movie_opened(const char *nm) {
     if (g_log_pad) LOG("pad: movie %s opened at frame %llu\n", nm, (unsigned long long)g_frame);
     if (intro_movie == 0) return;
     const char *b = strrchr(nm, '\\'); b = b ? b + 1 : nm;
     if (!_strnicmp(b, "ACCLAIM.PSS", 11) || !_strnicmp(b, "ZINTRO.PSS", 10) || !_strnicmp(b, "INTRO.PSS", 9)) {
         intro_movie = 1; intro_last = !_strnicmp(b, "INTRO.PSS", 9); intro_opened = g_frame;
-    } else intro_movie = 0;
+    } else intro_over();
 }
 static int intro_press(void) {
     extern u64 g_ipu_last_frame;
     if (intro_movie != 1) return 0;
     int decoded = g_ipu_last_frame > intro_opened;             /* this movie has decoded a picture */
-    if (decoded && g_frame - g_ipu_last_frame < 10) return g_cfg.skip_intro && (g_frame & 4);
-    if (decoded && intro_last && g_frame - g_ipu_last_frame > 30) intro_movie = 0;
+    if (decoded && g_frame - g_ipu_last_frame < 10) return intro_skip() && (g_frame & 4);
+    if (decoded && intro_last && g_frame - g_ipu_last_frame > 30) intro_over();
     return 0;
 }
 

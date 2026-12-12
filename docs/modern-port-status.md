@@ -24,7 +24,7 @@ acceptance item in the checklist passes; most items have not been run.
 | 9 | Save files | Partial | Card as host files (`memcard\mc0\`); a truncating rewrite of a file is staged and replaces it at Close (flush, then write-through on Windows, fsync and rename on POSIX), so a failed save keeps the old file; in-place writes (`r+b`) are not staged; one writer only; `tools/test_mc.c` | Folder under the user profile (cards sit in the game folder); last 3 backups; card image import and export; the 50-kill test |
 | 10 | Controllers | Partial | SDL3 pads on Windows (XInput, PlayStation, Switch), SDL2 on Linux; keyboard; Player 1 / Player 2 settings; rumble with retry; key and mouse-button rebinding for Player 1 through RecompLauncher (`key_*`) | Pad button remapping; deadzone and curve settings; pause on unplug; glyphs; mouse axes |
 | 11 | Optimizations | Partial | Full speed in real time; VU1 recompiled with clamp analysis; EE, VU and GS stages on 3 threads; SSE upper ops; 4x + widescreen worst frame 17.2 ms (2026-11-21) | Frame-time graph; 99th percentile record; 4x at 3440x1440 not measured at 60 fps |
-| 13 | Skip intro (the P0 item) | Partial | `skip_intro` on or off (presses Start on the 3 boot movies only); Cool Stuff movies still play | `after_first` / `always` / `never`, with `after_first` the default and a first-launch flag |
+| 13 | Skip intro (the P0 item) | Done | `skip_intro = after_first` (default) / `always` / `never` (old `1` / `0` still read); the first start plays the 3 boot movies and writes `intro_seen = 1` into `bmx2.ini` when the intro is over (deleting it plays them again); presses Start on the boot movies only, so Cool Stuff movies still play. Checked: first start plays them and writes the flag, second start is at the main menu by frame 1100, `never` plays them with the flag set | — |
 | 14 | Disc handling | Partial | `.bin`/`.cue`, `.iso`, `.chd` (libchdr); serial check (SLUS-20159, exit code BAD_DISC); Redump dump listed in `recomplauncher.json`; game files extracted once and again only when the image fingerprint or the recompiler inputs change | A hash check against the dump; distinct messages for a bad and a modified dump |
 | 15 | Logging and crashes | Partial | `bmx2.log` plus the last 2 runs (`bmx2.1.log`, `bmx2.2.log`) kept by the launcher; launcher errors shown where they can be seen; RecompLauncher's Logs button opens the log folder | 10 logs; log levels; minidump and crash dialog; "Open log folder" and "Copy log" in the in-game menu; user names stripped |
 | 16 | Regression tests | Partial | `--turbo`, `--frames`, `PAD_SCRIPT`, `MENU_TEST`, `GS_SHOT` frame ranges, `VU_CHECK`, ProQuest route, 12200-frame level crawls, `launcher/test_launcher.py` | Stored golden images with a compare tool; a replay per level or mode; a frame-time gate |
@@ -59,7 +59,6 @@ In this order.
 1. Resolution scaling (4): the FSR 1 swap stall; 2D apart from 3D; seams;
    a motion-vector study before any FSR 2/3, DLSS or XeSS work. Any AA or upscaler must keep the shadow wrap exact.
 2. Config versioning (17).
-3. `skip_intro = after_first` (13).
 4. Save backups: the newest 3 per file, from MH2's `mhrecomp/runtime/mc.c` design (9).
 5. Licence file and About page (18).
 6. Logging (15): 10 logs, "Open log folder".

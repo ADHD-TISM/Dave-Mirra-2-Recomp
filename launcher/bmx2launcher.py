@@ -52,7 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 # The project's online home (GitHub "owner/name"). Empty while it is not published:
 # the launcher then uses the bmx2recomp folder next to it and Update says so.
 REPO = "ADHD-TISM/Dave-Mirra-2-Recomp"
-LAUNCHER_VERSION = "17"
+LAUNCHER_VERSION = "18"
 
 GAME_NAME = "Dave Mirra Freestyle BMX 2"
 GAME_SERIAL = "SLUS-20159"
@@ -1455,8 +1455,10 @@ SETTINGS = [
      "1 = the gamepad vibrates when the game asks for it (also needs Vibration: On in the game's Options > Controller)"),
     ("pad2", "Gameplay", "Player 2", "choice", ["gamepad", "off"], "gamepad",
      "Player 2 (Multiplayer): gamepad = the next gamepad (the first one when player 1 is the keyboard), off"),
-    ("skip_intro", "Gameplay", "Skip intro movies", "bool", B01, "0",
-     "1 = skip the start-up movies (Acclaim and Z-Axis logos still show 2 s each); movies in Cool Stuff still play"),
+    ("skip_intro", "Gameplay", "Skip intro movies", "choice", ["after_first", "0", "1"], "after_first",
+     "after_first = play the start-up movies on the first start only (the game writes intro_seen = 1; delete it to see "
+     "them again), 0 = always play, 1 = always skip (Acclaim and Z-Axis logos still show 2 s each); "
+     "movies in Cool Stuff still play"),
     ("scale", "Video", "Internal resolution", "choice", ["1", "2", "3", "4", "5", "6", "7", "8", "match"], "2",
      "Internal 3D resolution: 1 = original PS2, 2-8 = sharper, with smoother edges (supersampled with the smooth filter; more GPU work); "
      "match = enough for the picture's size on screen (7x at 1440 lines)"),
