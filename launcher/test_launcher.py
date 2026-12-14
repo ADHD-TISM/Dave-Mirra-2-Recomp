@@ -20,11 +20,12 @@ spec.loader.exec_module(bl)
 def windows_flow(test):
     """Runs the test with the launcher's Windows paths (downloaded compiler and Python, resources), on any system."""
     def run(d):
-        old, bl.WIN = bl.WIN, True
+        old = bl.WIN, bl.MAC
+        bl.WIN, bl.MAC = True, False
         try:
             test(d)
         finally:
-            bl.WIN = old
+            bl.WIN, bl.MAC = old
     run.__name__ = test.__name__
     return run
 
@@ -830,9 +831,9 @@ def test_play_hands_the_watch_to_the_game_in_one_folder_mode(d):
     def job(proc):
         seen["job"] = True
         return None
-    old = (bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN)
+    old = (bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN, bl.MAC)
     try:
-        bl.subprocess.Popen, bl.end_with_us = popen, job
+        bl.subprocess.Popen, bl.end_with_us, bl.MAC = popen, job, False
         # one-folder with a game that cannot watch (built from older source): the job stays, no BMX2_WATCH_PID
         seen.clear()
         bl.ONE_FOLDER, bl.FROZEN = True, True
@@ -851,8 +852,19 @@ def test_play_hands_the_watch_to_the_game_in_one_folder_mode(d):
             else:
                 check(rc == 0 and "BMX2_WATCH_PID" not in env and seen.get("job", False) == bl.WIN,
                       ("one-file", rc, env.get("BMX2_WATCH_PID"), seen.get("job")))
+        # macOS (run from source, no prctl): the game watches this process
+        seen.clear()
+        bl.ONE_FOLDER, bl.FROZEN, bl.MAC = False, False, True
+        old_win, bl.WIN = bl.WIN, False
+        try:
+            with _Stubs(_end_with_parent=lambda: None):   # no prctl on a Mac (nor ctypes.CDLL(None) on Windows)
+                rc = bl.play(P, _FakeConfig(disc=iso, build_watch=True), lambda s: None, wait=True)
+        finally:
+            bl.WIN = old_win
+        env = seen.get("env") or {}
+        check(rc == 0 and env.get("BMX2_WATCH_PID") == str(os.getpid()), ("macOS", rc, env.get("BMX2_WATCH_PID")))
     finally:
-        bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN = old
+        bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN, bl.MAC = old
 
 
 def test_parse_args_both_disc_forms(d):

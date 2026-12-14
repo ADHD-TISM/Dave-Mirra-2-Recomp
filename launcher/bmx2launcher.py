@@ -1900,7 +1900,7 @@ def prepare(P, C, accept, log, android=False):
               flush=True)
         return NEEDS_DOWNLOADS
     if not toolchain_ok(P):
-        say(0.01, "Downloading the C compiler")
+        say(0.01, "Downloading SDL2" if MAC else "Downloading the C compiler")
 
         def download_log(s):   # fetch logs "  compiler: 40% of 190.0 MB": show it on the setup screen too
             m = re.match(r"\s*(compiler|python): (\d+)% of", s)

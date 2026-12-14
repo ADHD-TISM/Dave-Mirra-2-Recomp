@@ -24,25 +24,26 @@ Send only the files named under "What to send back".
 
    Click Install and wait until it finishes. Skip this if they are already installed.
 2. Download `DaveMirraFreestyleBMX2-<version>-macOS-arm64.zip` from the test release.
-3. Unzip it into a new folder, for example `BMX2` in your home folder.
+3. Safari unzips it into your Downloads folder. Move that folder into your home folder and rename it `BMX2`.
 4. In Terminal, go to that folder:
 
    ```
    cd ~/BMX2
    ```
 
-5. Build the game from your disc. Put your disc image's path after `--disc=` (drag the file into Terminal to type it):
+5. Build the game from your disc. Type the line below up to `--disc=`, then drag your disc image file onto the
+   Terminal window. Terminal types its path for you. Add no quotes and no space after `=`. Then type the rest:
 
    ```
-   ./"Dave Mirra Freestyle BMX 2" --root data --disc="/path/to/your/game.bin" prepare --accept-downloads
+   ./"Dave Mirra Freestyle BMX 2" --root data --disc=/path/to/your/game.bin prepare --accept-downloads
    ```
 
    It downloads the project's source and SDL2 (about 7 MB) and builds the game. This takes 1 to 3 minutes.
    It ends with `Ready to play`.
-6. Start the game:
+6. Start the game, with your disc's path the same way:
 
    ```
-   ./"Dave Mirra Freestyle BMX 2" --root data --disc="/path/to/your/game.bin" run
+   ./"Dave Mirra Freestyle BMX 2" --root data --disc=/path/to/your/game.bin run
    ```
 
 If macOS blocks a file, run this once in the folder, then try again:
@@ -58,7 +59,8 @@ its setup step.
 
 - Keyboard: arrows move, K or Space is Cross, L Circle, J Square, I Triangle, Enter Start.
 - Esc opens the game's menu (picture, sound, controls, exit).
-- F11 or Option+Return switches fullscreen. On a Mac keyboard F11 may need the fn key.
+- Option+Return, or the window's green button, switches fullscreen. F11 works too, but macOS uses it for Show
+  Desktop unless that shortcut is turned off (System Settings > Keyboard > Keyboard Shortcuts > Mission Control).
 - Gamepads: Xbox, PlayStation and Switch Pro pads through SDL2.
 
 ## What to check
@@ -68,7 +70,7 @@ its setup step.
 3. Do the menus look right? No black screens, no lines, no missing text.
 4. Ride one level for a few minutes. Is it smooth (60 fps), or does it stutter?
 5. Does Esc open the game's menu, with readable text?
-6. Do fullscreen (F11) and resizing the window work? Is the picture sharp on a Retina screen?
+6. Do fullscreen (Option+Return) and resizing the window work? Is the picture sharp on a Retina screen?
 7. Does a gamepad work, if you have one?
 8. Does quitting (Cmd+Q, or Exit game in the menu) close the game cleanly?
 9. Does saving to the memory card work after a restart?

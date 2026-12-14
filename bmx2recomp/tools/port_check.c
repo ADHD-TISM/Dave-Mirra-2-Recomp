@@ -285,7 +285,13 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!strcmp(what, "gl")) check_gl(argc > 2 ? atoi(argv[2]) : 1);
     else if (!strcmp(what, "window")) check_window();
-    else { check_fibers(); check_events(); check_vector(); }
+    else {
+#ifdef __APPLE__   /* the game runs on the first thread there, linked with Windows' 64 MB stack (port_check.sh) */
+        CHECK(pthread_get_stacksize_np(pthread_self()) >= (size_t)64 << 20, "first thread stack %zu bytes, not 64 MB",
+              (size_t)pthread_get_stacksize_np(pthread_self()));
+#endif
+        check_fibers(); check_events(); check_vector();
+    }
     printf("%s: %d checks, %d failed\n", what, done_n, bad);
     _Exit(bad != 0);   /* no exit reports: there is no game here */
 }

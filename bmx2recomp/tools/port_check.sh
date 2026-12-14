@@ -25,7 +25,7 @@ $CC -O2 -w -DRC_DISABLE_LUA -I$RLA/include -I$RLA/third_party/rcheevos/include -
   -I$RLA/third_party/cjson -c third_party/rl_achievements_all.c -o "$OUT/rl_achievements_all.o"
 $CC $CFLAGS -c tools/port_check.c -o "$OUT/port_check.o"
 case "$(uname -s)" in
-  Darwin) GL="-framework OpenGL" ;;
+  Darwin) GL="-framework OpenGL -Wl,-stack_size,0x4000000" ;;   # the game's link: its first thread runs the game
   *) GL="-lGL -lEGL" ;;
 esac
 $CC -g "$OUT"/*.o -o "$OUT/port_check" $SDL_LIBS $GL -lm -lpthread
