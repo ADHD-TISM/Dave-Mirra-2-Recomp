@@ -291,6 +291,7 @@ int main(int argc, char **argv) {
     const char *disc = ".";
     int gs_scale = 2, scale_given = 0;
     int log_level_cli = -1;   /* --log-level normal|verbose: wins over bmx2.ini log_level */
+    int crash_test = 0;       /* --crash-test (developers): crash right after start-up, to check the crash report */
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--log-sys") && i + 1 < argc) g_log_sys = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--log-io")) g_log_io = 1;
@@ -318,6 +319,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--log-vif") && i + 1 < argc) { extern int g_log_vif; g_log_vif = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--log-gs") && i + 1 < argc) { extern int g_log_gs; g_log_gs = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) max_frames = strtoull(argv[++i], 0, 10);
+        else if (!strcmp(argv[i], "--crash-test")) crash_test = 1;
         else if (!strcmp(argv[i], "--log-level")) {
             if (i + 1 < argc && (!strcmp(argv[i + 1], "normal") || !strcmp(argv[i + 1], "verbose"))) log_level_cli = !strcmp(argv[++i], "verbose");
             else { LOG("--log-level needs normal or verbose\n"); return 2; }
@@ -332,6 +334,7 @@ int main(int argc, char **argv) {
     { void prof_init(void); prof_init(); }
     watch_setup();
     if (!SetCurrentDirectoryA(disc)) { LOG("cannot enter disc folder %s\n", disc); return 1; }
+    { void crash_install(int); crash_install(show_window); }   /* crash.c: reports in crashes\ here, on this PC only */
     config_load("bmx2.ini");
     {   /* RecompLauncher's Big Picture mode (a controller on the couch): start fullscreen; F11 still toggles.
          * Only RecompLauncher sets this variable; read once at start-up. */
@@ -363,6 +366,7 @@ int main(int argc, char **argv) {
         if (!n || (v && v[n])) snprintf(g_version, sizeof g_version, "development build");   /* none, or not a plain tag */
         LOG("version: %s\n", g_version);
     }
+    if (crash_test) { LOG("crash test: crashing on purpose\n"); volatile int *p = NULL; *p = 1; }
     if (scale_given) g_cfg.scale_match = scale_given == 2;   /* the command line wins over bmx2.ini */
     else if (g_cfg.scale) gs_scale = g_cfg.scale;
     if (!g_cfg.frame_limit) g_turbo = 1;

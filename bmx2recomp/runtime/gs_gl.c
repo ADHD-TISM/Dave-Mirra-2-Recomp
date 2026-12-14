@@ -243,7 +243,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     /* Alt and F10 can be pad buttons (bmx2.ini keys): no system-menu mode, no mnemonic beeps; Alt+F4 still closes */
     case WM_SYSCOMMAND: if ((w & 0xfff0) == SC_KEYMENU) return 0; break;
     case WM_SYSCHAR: return 0;
-    case WM_CLOSE: LOG("gs: window closed\n"); menu_save_pending(); exit(0);   /* settings changed in an open menu are kept */
+    case WM_CLOSE: {
+        extern volatile LONG g_crashing;   /* crash.c: a crash report is under way; it ends the game itself */
+        if (g_crashing) return 0;
+        LOG("gs: window closed\n"); menu_save_pending(); exit(0);   /* settings changed in an open menu are kept */
+    }
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     }

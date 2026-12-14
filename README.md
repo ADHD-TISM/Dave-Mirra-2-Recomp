@@ -165,6 +165,13 @@ after every session. Without it, back the folder up yourself.
 
 ## Troubleshooting
 
+- **The game crashed:** it saves a crash report in `game\crashes` (a small
+  `.dmp` file on Windows and a `.txt` with the error), on your PC only:
+  nothing is sent anywhere. The files contain folder paths, which can include
+  your user name, and the `.dmp` holds pieces of the game's memory (its
+  thread stacks). If you want to report the crash, attach them with
+  `bmx2.log` to an issue on GitHub. Older reports beyond the newest 10 are
+  removed when the game next starts.
 - **Reporting a problem:** in the game, press Esc and choose **Copy log**: the
   game's log (the end of `game\bmx2.log`, 1 MB at most) goes to the clipboard,
   ready to paste into an issue. It contains your folder paths, which can
