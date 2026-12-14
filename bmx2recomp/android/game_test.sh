@@ -55,7 +55,7 @@ grep -E '^menu: (opened|closed)' "$O/log.txt" | head -2
 grep -q '^menu: closed' "$O/log.txt" || die "Back did not open and close the menu"
 n=0; while [ $n -lt 200 ]; do sleep 5; n=$((n + 5)); log; grep -q '^frames: [0-9]* timed' "$O/log.txt" && break; done
 grep -q '^frames: [0-9]* timed' "$O/log.txt" || die "the ride did not finish in 200 s"
-grep -E '^frames: |^spu2: [0-9]+ frames mixed|^pad: ' "$O/log.txt" | cut -c1-200
+grep -E '^frames: |^spu2: [0-9]+ frames mixed|^pad: ' "$O/log.txt" | cut -c1-300
 python - "$O/after.png" <<'P'
 import sys
 from PIL import Image

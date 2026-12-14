@@ -160,11 +160,27 @@ static void dispatch_interrupts(void) {
  * --log-frames logs each frame over 17 ms; the exit report counts them. */
 int g_log_frames;
 static u64 fr_n, fr_17, fr_25, fr_50; static double fr_worst[8]; static u64 fr_worst_at[8];
+/* frame times in 0.1 ms steps up to 100 ms (the last step holds everything slower): the 99th
+   percentile without keeping every frame */
+#define FR_BINS 1001
+static u32 fr_hist[FR_BINS];
+static double frame_pct(double p) {   /* the time p of the frames are at or under, in ms (to 0.1) */
+    u64 n = 0;   /* counted from the bins themselves: an exit from another thread mid-frame cannot make them disagree */
+    for (int b = 0; b < FR_BINS; b++) n += fr_hist[b];
+    u64 want = (u64)(p * (double)n + 0.999999), seen = 0;
+    if (!want) want = 1;
+    for (int b = 0; b < FR_BINS; b++) { seen += fr_hist[b]; if (seen >= want) return (b + 1) / 10.0; }
+    return FR_BINS / 10.0;
+}
 static void frame_report(void) {
     if (!fr_n) return;
     LOG("frames: %llu timed, %llu over 17 ms, %llu over 25 ms, %llu over 50 ms; worst:", (unsigned long long)fr_n,
         (unsigned long long)fr_17, (unsigned long long)fr_25, (unsigned long long)fr_50);
     for (int k = 0; k < 8 && fr_worst[k] > 0; k++) LOG(" %.1f@%llu", fr_worst[k], (unsigned long long)fr_worst_at[k]);
+    {   /* the 99th percentile: 1 frame in 100 took longer (">100" when that is past the histogram) */
+        double p99 = frame_pct(0.99);
+        if (p99 > (FR_BINS - 1) / 10.0) LOG("; 99th percentile over 100 ms"); else LOG("; 99th percentile %.1f ms", p99);
+    }
     extern int gsgl_presents_over_1s(void);   /* gs_gl.c's present watchdog (Windows); -1 where there is none */
     int stuck = gsgl_presents_over_1s();
     if (stuck >= 0) LOG("; presents over 1 s: %d", stuck);
@@ -174,6 +190,7 @@ static void frame_stat(double ms) {
     static int reg; if (!reg) { reg = 1; atexit(frame_report); }
     if (g_frame < 60) return;                       /* boot */
     fr_n++;
+    { int b = !(ms > 0) ? 0 : ms >= (FR_BINS - 1) / 10.0 ? FR_BINS - 1 : (int)(ms * 10.0); fr_hist[b]++; }   /* NaN: bin 0 */
     if (ms > 17) fr_17++; if (ms > 25) fr_25++; if (ms > 50) fr_50++;
     for (int k = 0; k < 8; k++) if (ms > fr_worst[k]) {
         for (int j = 7; j > k; j--) { fr_worst[j] = fr_worst[j - 1]; fr_worst_at[j] = fr_worst_at[j - 1]; }
