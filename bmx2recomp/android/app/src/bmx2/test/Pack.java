@@ -136,7 +136,7 @@ final class Pack {
         for (String n : DISCS) disc |= new File(tmp, n).exists();
         if (why == null && !disc) why = "the pack has no disc image";
         // not loaded here (that would run its code in this process): the game loads it, checking its version and parts
-        if (why == null && !arm64Elf(new File(tmp, "libgame.so"))) why = "libgame.so is not a 64-bit ARM library";
+        if (why == null && !arm64Elf(c, new File(tmp, "libgame.so"))) why = "libgame.so is not a 64-bit ARM library";
         if (why != null) return why;   // guarded() removes tmp
         // the old pack stays whole until the new one is in place (installed() puts it back if the app ends between)
         File d = dir(c), old = new File(c.getFilesDir(), "pack.old");
@@ -147,13 +147,14 @@ final class Pack {
         return null;
     }
 
-    private static boolean arm64Elf(File f) {
+    private static boolean arm64Elf(Context c, File f) {
         byte[] h = new byte[20];
         try (InputStream i = new FileInputStream(f)) {
             if (i.read(h) != 20) return false;
         } catch (IOException e) { return false; }
-        // ELF, 64-bit, little-endian, shared object (3), machine AArch64 (183); x86-64 (62) on an x86-64 emulator
-        int machine = "x86_64".equals(System.getProperty("os.arch")) ? 62 : 183;
+        // ELF, 64-bit, little-endian, shared object (3), machine AArch64 (183); x86-64 (62) when the app's own library is
+        // x86-64 (the test build on an emulator). Not os.arch: x86 Chromebooks run this arm64 app by translation
+        int machine = c.getApplicationInfo().nativeLibraryDir.endsWith("x86_64") ? 62 : 183;
         return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[4] == 2 && h[5] == 1 && h[16] == 3 && (h[18] & 0xff) == machine && h[19] == 0;
     }
 

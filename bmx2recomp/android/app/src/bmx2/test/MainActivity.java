@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
                 : "No game pack yet." + steps;
             playButton.setEnabled(p != null && busy == null);
             out.setText(done + (busy != null ? busy : p != null ? "Game pack ready. Press Play." : none)
-                + (last.contains("RUN FAILED") ? "\n\nThe last start failed:\n" + last.substring(last.indexOf("RUN FAILED") + 12).split("\n")[0] : ""));
+                + (last.contains("RUN FAILED: ") ? "\n\nThe last start failed:\n" + last.substring(last.indexOf("RUN FAILED: ") + 12).split("\n")[0] : ""));
             return;
         }
         out.setText(done + (busy != null ? busy + "\n\n" : p != null ? "Game pack ready: " + p.disc.getName() + "\n" : "No game pack yet: import one.\n")

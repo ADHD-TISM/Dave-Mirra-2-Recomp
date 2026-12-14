@@ -12,7 +12,8 @@ makes a **game file** from your own disc, and the app imports it once.
 - Your disc image of **Dave Mirra Freestyle BMX 2, USA (SLUS-20159),
   version 1.00**, as for the PC version.
 - An Android phone or tablet:
-  - Android 10 or newer. App 0.1.4 and newer also run on Android 8 and 9.
+  - Android 10 or newer. App 0.1.4 and newer also run on Android 8 and 9
+    (tested only on an Android 8.0 emulator so far).
   - 64-bit ARM (almost every phone from 2017 on).
   - Graphics with OpenGL ES 3.2 and framebuffer fetch or dual-source
     blending. If the graphics lack them, the app says so when you press Play.
@@ -40,7 +41,8 @@ picture looks wrong on yours, please open an issue.
 "Dave Mirra Freestyle BMX 2.exe" --disc=<your .cue, .iso or .chd> android-pack
 ```
 
-The file is written to `game\Dave Mirra 2 - Android game pack.zip`.
+On Linux, run `"./Dave Mirra Freestyle BMX 2"` the same way.
+The file is written to `game/Dave Mirra 2 - Android game pack.zip`.
 
 **Linux:** install `clang` and `lld` first. The Linux setup uses them to
 build the game file.
@@ -102,10 +104,10 @@ come back when you touch the screen. The gamepad vibrates if it can.
 
 ### The game's menu
 
-The phone's **Back** button, the gamepad's **Back** or **Guide** button, or
-the touch **menu** button pauses the game and opens the menu. It has:
-widescreen, picture shape, filter, 3D resolution, volume, players,
-vibration, and **Exit game**.
+The phone's **Back** button, the gamepad's **Guide** button, **Back** and
+**Start** held together on a gamepad, or the touch **menu** button pauses the
+game and opens the menu. It has: Resume, widescreen, picture shape, filter,
+3D resolution, volume, Player 1, Player 2, vibration, and **Exit game**.
 
 **Fullscreen** and **Vsync** are PC settings. They change nothing on a phone.
 
