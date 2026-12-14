@@ -225,6 +225,10 @@ enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK };
 static int keyq[16], nkeys;
 
 /* from the window procedure: 1 = the menu took the key */
+/* Android: the phone's Back button (the app's UI thread) opens the menu, or backs out of it */
+static volatile int back_request;
+void menu_android_back(void) { if (g_menu_open) back_request = 1; else open_request = 1; }
+
 int menu_on_key(WPARAM vk, LPARAM l) {
     int repeat = (l >> 30) & 1;           /* auto-repeat of a held key */
     if (!g_menu_open) {
@@ -300,6 +304,7 @@ static int test_next(void);
 /* ---- the pause loop ---------------------------------------------------------------- */
 static void run_menu(void) {
     g_menu_open = 1;
+    back_request = 0;                       /* a Back pressed while the last menu closed is not for this one */
     pad_rumble_stop();
     sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */
     snapshot();                             /* the panel is ready before it shows */
@@ -315,6 +320,7 @@ static void run_menu(void) {
         for (int k = 0; k < nkeys && n < 24; k++) act[n++] = keyq[k];
         nkeys = 0;
         n += pad_actions(act + n, 24 - n);
+        if (back_request && n < 24) { back_request = 0; act[n++] = A_BACK; }
         if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 24) act[n++] = t; }
         for (int k = 0; k < n && !done; k++) {
             switch (act[k]) {

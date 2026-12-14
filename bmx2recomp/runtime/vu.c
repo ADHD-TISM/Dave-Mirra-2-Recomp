@@ -399,7 +399,11 @@ AI int lower(vu_t *v, u32 w, u32 pc, u32 *target, int vu) {
  * is then hashed again; VU_RECORD=<dir> writes each new snapshot there as
  * vu1_<hash>.bin plus the entry points used (vu1_<hash>.pcs) for the VU1
  * recompiler (tools/recomp_vu.py). */
+#ifdef BMX2_GAME_SO   /* Android: this file is in libgame.so, the counter in the app (android/game_host.c) */
+extern u32 vu1_code_gen;
+#else
 u32 vu1_code_gen = 1;
+#endif
 static u32 seen_gen;
 u64 vu1_code_hash;
 static const char *rec_dir;

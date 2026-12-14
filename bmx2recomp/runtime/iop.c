@@ -12,8 +12,13 @@
 iop_state iop;
 int g_log_iop, g_no_movies;
 
+#ifdef BMX2_GAME_HOST   /* Android: the modules are in libgame.so (android/game_host.c) */
+extern const iop_module *modules[2];
+#define iop_mod_zaudio (*modules[1])
+#else
 extern const iop_module iop_mod_zcddvd, iop_mod_zaudio;
 static const iop_module *const modules[] = { &iop_mod_zcddvd, &iop_mod_zaudio };
+#endif
 #define NMOD (sizeof modules / sizeof modules[0])
 static int loaded[NMOD];
 

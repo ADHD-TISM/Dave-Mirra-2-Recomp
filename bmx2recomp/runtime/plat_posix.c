@@ -26,7 +26,17 @@ void Sleep(DWORD ms) {
 
 /* ---- threads ----------------------------------------------------------------- */
 typedef struct { pthread_t t; LPTHREAD_START_ROUTINE fn; void *arg; } thread_h;
-static void *thread_main(void *p) { thread_h *h = p; h->fn(h->arg); return NULL; }
+#ifdef __ANDROID__
+void plat_android_thread_started(void);   /* android/adpf.c: the game's threads, for the phone's performance hints */
+#endif
+static void *thread_main(void *p) {
+    thread_h *h = p;
+#ifdef __ANDROID__
+    plat_android_thread_started();
+#endif
+    h->fn(h->arg);
+    return NULL;
+}
 HANDLE CreateThread(void *attr, size_t stack, LPTHREAD_START_ROUTINE fn, void *arg, DWORD flags, DWORD *id) {
     (void)attr; (void)flags; (void)id;
     thread_h *h = calloc(1, sizeof *h);

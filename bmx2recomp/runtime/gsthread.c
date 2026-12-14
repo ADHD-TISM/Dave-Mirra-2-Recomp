@@ -152,8 +152,15 @@ void gst_vif1_reg(u32 off, u32 val) { put(C_VIF1_REG, off, val, 0, 0); }
 int gst_busy(void) { return g_gs_mt && (ld(&r1.tail) != r1.head || (split && ld(&r2.tail) != ld(&r2.head))); }
 
 void gst_present(const u64 *priv) {
-    /* at most 2 frames in flight: the picture may lag, the game may not run away */
-    while (ld(&presents_done) + 2 < presents_queued) { n_waits_frames++; ee_wait(); }
+    /* at most 2 frames in flight: the picture may lag, the game may not run away.
+       GS_FRAMES_AHEAD=<n> (debug, read once): another limit */
+    static int ahead = -1;
+#ifdef __ANDROID__
+    if (ahead < 0) { const char *e = getenv("GS_FRAMES_AHEAD"); ahead = e && atoi(e) > 0 ? atoi(e) : 2; }
+#else
+    ahead = 2;
+#endif
+    while (ld(&presents_done) + (u64)ahead < presents_queued) { n_waits_frames++; ee_wait(); }
     presents_queued++;
     LARGE_INTEGER t; QueryPerformanceCounter(&t);   /* when the EE queued it (latency log) */
     put(C_PRESENT, (u32)t.QuadPart, (u32)(t.QuadPart >> 32), priv, 0x20 * 8);
@@ -199,6 +206,14 @@ static void do_present(const cmd_t *c, const u8 *data) {
 static void ft_add(int k, LARGE_INTEGER k0) {
     LARGE_INTEGER k1; QueryPerformanceCounter(&k1);
     g_ft_kind[k] += (u64)(k1.QuadPart - k0.QuadPart);
+#ifdef __ANDROID__
+    {   /* with GS_FRAME_TIMES: one command over 6 ms is logged (what makes a frame late on a slow phone) */
+        static const char *nm[7] = { "vif1+vu1", "gif", "vu1 start", "present", "flush", "other", "vu other" };
+        LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
+        double ms = (double)(k1.QuadPart - k0.QuadPart) * 1000.0 / fq.QuadPart;
+        if (ms > 6 && k >= 0 && k < 7) LOG("gst: slow command: %s %.1f ms at frame %llu\n", nm[k], ms, (unsigned long long)g_frame);
+    }
+#endif
 }
 
 /* ---- VU stage (and, without a split, the GS stage too) -------------------------------- */

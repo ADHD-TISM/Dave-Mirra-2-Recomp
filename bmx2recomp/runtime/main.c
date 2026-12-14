@@ -268,6 +268,9 @@ void check_frame_limit(void) {
  * with a 64 MB stack (build.sh --stack); here the game runs on a thread made
  * with one (the process's main stack is 8 MB by default). */
 static int app_main(int argc, char **argv);
+#ifdef __ANDROID__
+#define main bmx2_main        /* called by android/cli.c or the app */
+#endif
 struct main_args { int argc; char **argv; int ret; };
 static void *main_thread(void *p) { struct main_args *a = p; a->ret = app_main(a->argc, a->argv); return NULL; }
 int main(int argc, char **argv) {
@@ -279,6 +282,7 @@ int main(int argc, char **argv) {
     pthread_join(t, NULL);
     return a.ret;
 }
+#undef main
 #define main app_main
 #endif
 
