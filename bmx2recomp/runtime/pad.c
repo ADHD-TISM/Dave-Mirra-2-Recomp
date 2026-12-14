@@ -72,9 +72,11 @@ static void xi_load(void);
 static u16 rumble_now[4];               /* last motor values sent per XInput slot: large << 8 | small */
 #define RUMBLE_UNKNOWN 0xffff           /* not delivered: the game never makes it (small is 0/1) */
 static int xi_present[4];               /* the slot's last reads found a pad */
+static u64 last_active[4];   /* the frame (+1) the slot's pad last had a button down or a stick or trigger moved */
 static void slot_seen(DWORD idx, int present) {   /* always logged: player reports need it */
     if (xi_present[idx] == present) return;
     xi_present[idx] = present;
+    if (present) last_active[idx] = 0;   /* a pad (maybe another one) in this slot: not used yet */
     LOG("pad: gamepad slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
 }
 /* PAD_UNPLUG_TEST=<frame>[,<frame>] (tests, as PAD_SCRIPT; read once): instead of the real pads, slot 0
@@ -96,7 +98,6 @@ static DWORD pad_get(DWORD idx, xi_state *x) {
     return 0;
 }
 static u64 retry_at[4]; static int misses[4];
-static u64 last_active[4];   /* the frame (+1) the slot's pad last had a button down or a stick or trigger moved */
 /* stick deadzones (of 32767): XInput's own by default (left 7849, right 8689), else bmx2.ini deadzone
    percent for both, never under 256 (a resting stick's noise must not override the keyboard's stick keys) */
 static int dz_left(void) { int d = g_cfg.deadzone * 32767 / 100; return g_cfg.deadzone < 0 ? 7849 : d < 256 ? 256 : d; }
@@ -197,22 +198,33 @@ static void scan_pads(void) {
         if (!want[p]) cur_slot[p] = -1;
         else if (cur_slot[p] < 0 || !xi_present[cur_slot[p]]) cur_slot[p] = -1;
     }
+    static int lost[2] = { -1, -1 };   /* the slot of a pad whose loss paused the game: preferred when it is back */
     for (int p = 0; p < 2; p++)
-        if (want[p] && cur_slot[p] < 0) cur_slot[p] = first_pad(cur_slot[!p]);
+        if (want[p] && cur_slot[p] < 0) {
+            int l = lost[p];
+            cur_slot[p] = l >= 0 && xi_present[l] && l != cur_slot[!p] ? l : first_pad(cur_slot[!p]);
+            if (cur_slot[p] >= 0) lost[p] = -1;
+        }
     if (cur_slot[0] >= 0) last_slot0 = cur_slot[0];
     static int was[2] = { -2, -2 };
     for (int p = 0; p < 2; p++) {
         int s = cur_slot[p];
         if (s == was[p]) continue;
         /* the pad this player was using is gone (its slot is empty after 3 missed reads, so not a
-           wireless blip; not just moved to the other player by a setting) and no free pad took
-           its place: pause in the menu, as consoles do. Only for a pad used in the last minute,
-           so an idle pad that switches itself off (an unused second pad) does not pause the game.
-           Not when the player's setting turned the pad off (want is 0 then). */
-        if (want[p] && was[p] >= 0 && s < 0 && !xi_present[was[p]] &&
+           wireless blip; not just moved to the other player by a setting): pause in the menu, as
+           consoles do, also when an idle spare pad took its place (the player still holds the
+           lost one). Only for a pad used in the last minute, so an idle pad that switches itself
+           off (an unused second pad) does not pause the game. Not when the player's setting
+           turned the pad off (want is 0 then). Any player: in a two-player game player 2's lost
+           pad pauses it too. */
+        if (want[p] && was[p] >= 0 && !xi_present[was[p]] &&
             last_active[was[p]] && g_frame + 1 - last_active[was[p]] < 3600) {
             LOG("pad: player %d's gamepad was disconnected at frame %llu: the game pauses\n", p + 1, (unsigned long long)g_frame);
             void menu_request_open(void); menu_request_open();
+            /* no spare takes over during the pause: the menu then looks for the lost pad (it may come
+               back in another slot), and the next pick prefers its slot */
+            lost[p] = was[p]; cur_slot[p] = s = -1;
+            if (!p) last_slot0 = was[p];
         }
         was[p] = s;
         if (s >= 0) LOG("pad: player %d uses the pad in gamepad slot %d\n", p + 1, s);
@@ -226,7 +238,7 @@ static void rumble_send(int idx, u16 v) {
     if (idx < 0 || idx > 3 || rumble_now[idx] == v || g_frame < rumble_retry[idx]) return;
     if (xi_set && !xi_present[idx]) return;   /* no pad there: sent when one is read again */
     if (g_log_pad) LOG("pad: rumble slot %d large %u small %u at frame %llu\n", idx, v >> 8, (v & 0xff) != 0, (unsigned long long)g_frame);
-    if (!xi_set) { rumble_now[idx] = v; return; }
+    if (!xi_set || ut_on > 0) { rumble_now[idx] = v; return; }   /* PAD_UNPLUG_TEST: the test pad has no motors (a real pad in the slot gets nothing) */
     xi_vibration vib = { (WORD)((v >> 8) * 257), (WORD)((v & 0xff) ? 0xffff : 0) };
     /* only a delivered value is remembered; a failed one (no pad, a wireless
        blip) leaves the slot unknown, so the next value, a stop included, is
@@ -251,21 +263,29 @@ int pad_menu_buttons(void) {
     plat_sdlpad_pump();   /* paused: pad_vsync does not run, so the SDL pads are read here */
 #endif
     int slot[2] = { -1, -1 };
-    if (g_cfg.gamepad) {
-        slot[0] = player_slot(0); slot[1] = player_slot(1);
-        /* paused with no pad for player 1 (it dropped out before the pause; pad_vsync
-           does not run while paused): probe player 1's last slot (0 if it never had
-           one), or the first slot player 2 does not use, once a second, so a pad
-           turned back on can still work the menu */
-        /* (also with player 1 on the keyboard and player 2 off: no pad would work the menu otherwise) */
-        if (g_menu_open && slot[0] < 0 && (g_cfg.pad1 || slot[1] < 0))
-            slot[0] = last_slot0 != slot[1] ? last_slot0 : slot[1] == 0 ? 1 : 0;
-    }
-    else if (g_menu_open) slot[0] = 0;
     /* only slots pad_vsync found a pad in (it keeps the miss count); while the
        game is paused g_frame stands still, so an empty slot is tried once a
        second by the clock instead */
     static DWORD retry_at[4]; static unsigned char waiting[4]; DWORD t = GetTickCount(); int b = 0;
+    static int next = -1; int probing = 0;   /* the slot the paused menu probes for player 1 */
+    if (g_cfg.gamepad) {
+        slot[0] = player_slot(0); slot[1] = player_slot(1);
+        /* paused with no pad for player 1 (it dropped out before the pause; pad_vsync
+           does not run while paused): probe the slots player 2 does not use in turn,
+           player 1's last slot first, each at most once a second, so a pad turned back
+           on can still work the menu, also when it comes back in another slot */
+        /* (also with player 1 on the keyboard and player 2 off: no pad would work the menu otherwise) */
+        if (g_menu_open && slot[0] < 0 && (g_cfg.pad1 || slot[1] < 0)) {
+            if (next < 0) next = last_slot0 >= 0 ? last_slot0 : 0;
+            for (int n = 0; n < 4; n++) {
+                int c = (next + n) & 3;
+                if (c == slot[1] || (waiting[c] && (int)(t - retry_at[c]) < 0)) continue;
+                slot[0] = c; next = c; probing = 1;   /* stays on a slot that answers; moves on when it fails (below) */
+                break;
+            }
+        }
+    }
+    else if (g_menu_open) slot[0] = 0;
     for (int k = 0; k < 2; k++) {
         int s = slot[k];
         if (s < 0 || (k && s == slot[0])) continue;
@@ -279,6 +299,7 @@ int pad_menu_buttons(void) {
         }
         else { waiting[s] = 1; retry_at[s] = t + 1000; }
     }
+    if (probing && waiting[slot[0]]) next = (slot[0] + 1) & 3;   /* no pad there: the next slot next time */
     return b;
 }
 void pad_rumble_stop(void) { rumble_stop_all(); }
