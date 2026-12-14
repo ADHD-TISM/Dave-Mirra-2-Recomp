@@ -128,6 +128,9 @@ Xbox-style pads work.
 Multiplayer, is the next gamepad: the second one, or the first one when
 Player 1 is on **Keyboard**. **F11** or **Alt+Enter** toggles
 fullscreen. In RecompLauncher's Big Picture mode the game starts fullscreen.
+**F12** saves a screenshot of the window, at its full size and without the
+pause menu, in the `screenshots` folder next to the game (in RecompLauncher:
+`game\screenshots`). F12 does nothing if you bound it to a PS2 button.
 
 ## Settings
 

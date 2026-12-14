@@ -37,7 +37,7 @@ acceptance item in the checklist passes; most items have not been run.
 |---|---------|--------|------|---------|
 | 6 | Anti-aliasing | Partial | Supersampling through 3D resolution and the area filter | FXAA or SMAA on the 3D layer only. MSAA was rejected: the shadow volumes count layers with exact per-pixel colour wrap, which a multisample resolve would average |
 | 12 | Audio | Partial | Master volume (`volume`, menu); waveOut with recovery on Windows, SDL2 on Linux, AAudio on Android | Music and effects volumes; device picker; latency setting |
-| 13 | Quality-of-life | Partial | Clean Exit in the menu; pause menu; debug captures (`GS_DUMP_KEY` F9, `GS_SHOT_WINDOW`) | Fast-forward key; a player screenshot key at output resolution; accessibility options |
+| 13 | Quality-of-life | Partial | Clean Exit in the menu; pause menu; **F12 screenshot** at output resolution without the pause menu (`screenshots\bmx2_<date>_<time>.png` in the game folder; PNG written on its own thread; Windows and Linux); debug captures (`GS_DUMP_KEY` F9, `GS_SHOT_WINDOW`) | Fast-forward key; a pad button for screenshots; accessibility options |
 | 19 | Packaging and updates | Partial | Release zip (one folder, its own Python), RecompLauncher manifest and catalog entry, update through the launcher, settings and saves kept across updates; the version the game was built from in its window title and pause menu (see 18) | A licences page in the game; saves outside the install folder |
 | 20 | Linux and Steam Deck | Partial | Native Linux build (checked under WSL); Android build | A run on a real Linux PC; Steam Deck preset and test; XDG paths |
 | 29 | Platform integration | Partial | Achievements (`achievements.json`, rl_achievements / rcheevos) | Rich presence; Steam Input |
