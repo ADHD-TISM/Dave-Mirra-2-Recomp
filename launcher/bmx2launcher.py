@@ -93,6 +93,7 @@ def _one_folder():
 
 ONE_FOLDER = _one_folder()
 NO_WINDOW = 0x08000000 if WIN else 0        # Popen creationflags (Windows only)
+KEEP_LOGS = 10                               # game logs kept in the game folder: bmx2.log and bmx2.1.log .. bmx2.9.log
 EXE_FILE = "bmx2.exe" if WIN else "bmx2"
 # Linux builds with the system's compiler, Python 3, SDL2 and OpenGL/EGL headers: nothing is downloaded but the
 # project. This is what to install when they are missing (the last line of a failed setup step).
@@ -1523,7 +1524,7 @@ def play(P, C, log, wait=False, extra=()):
     if is_chd(image) and not C.get("build_chd"):     # a build from v0.2.0 or older reads a .chd as raw sectors
         raise Fail("this build of the game cannot read .chd images: run the setup step again (prepare)")
     args = [P.exe, "--image", os.path.abspath(image)] + list(extra) + [P.game]
-    for n in (2, 1):        # keep the logs of the last 3 runs: bmx2.log, bmx2.1.log, bmx2.2.log
+    for n in range(KEEP_LOGS - 1, 0, -1):   # keep the logs of the last 10 runs: bmx2.log, bmx2.1.log .. bmx2.9.log
         older = os.path.join(P.game, "bmx2.%d.log" % n)
         newer = os.path.join(P.game, "bmx2.log" if n == 1 else "bmx2.%d.log" % (n - 1))
         try:

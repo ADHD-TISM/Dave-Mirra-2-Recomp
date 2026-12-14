@@ -39,11 +39,12 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_LOGS, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution",
-    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Exit game",
+    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Log folder", "Exit game",
 };
+static int logs_state;   /* Log folder row: 0 not used yet, 1 opened, -1 could not open */
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
@@ -73,9 +74,125 @@ static void value_text(int i, char *out, size_t n) {
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
     case IT_PAD2: snprintf(out, n, "%s", !g_cfg.pad2 ? "Off" : g_cfg.pad1 ? "Gamepad 2" : "Gamepad 1"); break;
+#ifdef __ANDROID__
+    case IT_LOGS: snprintf(out, n, "%s", "Not on Android"); break;
+#else
+    case IT_LOGS: snprintf(out, n, "%s", logs_state > 0 ? "Opened" : logs_state == -2 ? "Busy, try again" : logs_state < 0 ? "Could not open" : "Open"); break;
+#endif
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
     }
 }
+
+/* Log folder: show the game's working folder, where RecompLauncher's bmx2.log and the 9 before it
+   are (the game folder). Windows: explorer.exe from the Windows folder by full path (no COM, no
+   shell32, no link change; never an explorer.exe in the game folder); Linux: xdg-open (a failing
+   exit status turns the row to "Could not open" when it comes). Returns the new logs_state:
+   1 opened (handed over), -1 could not open, -2 busy (Linux). All on the EE thread. */
+#ifdef _WIN32
+static HANDLE log_proc;   /* the last explorer.exe started, or NULL */
+static int open_log_folder(void) {
+    wchar_t win[MAX_PATH];
+    UINT wl = GetSystemWindowsDirectoryW(win, MAX_PATH);
+    DWORD n = GetCurrentDirectoryW(0, NULL);          /* the length with the NUL, any path length */
+    if (!wl || wl >= MAX_PATH || !n) return -1;
+    size_t cap = (size_t)wl + n + 32;
+    wchar_t *dir = malloc(n * sizeof *dir), *cmd = malloc(cap * sizeof *cmd);
+    DWORD got = dir ? GetCurrentDirectoryW(n, dir) : 0;   /* the length without the NUL, or 0 / n+ on a failure or a change */
+    int ok = 0;
+    if (dir && cmd && got > 0 && got < n) {
+        if (got > 3 && dir[got - 1] == L'\\') dir[--got] = 0;   /* a trailing \ would escape the closing quote */
+        _snwprintf(cmd, cap, L"\"%ls\\explorer.exe\" \"%ls\"", win, dir); cmd[cap - 1] = 0;
+        wchar_t exe[MAX_PATH + 16]; _snwprintf(exe, MAX_PATH + 16, L"%ls\\explorer.exe", win); exe[MAX_PATH + 15] = 0;
+        STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
+        /* no handles inherited; out of the launcher's kill-on-close job where the job allows it (else
+           explorer.exe hands the folder to the running shell and exits within about a second anyway) */
+        ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, &pi) != 0
+             || CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) != 0;
+        if (ok) {
+            static int hooked;
+            void log_opener_wait_atexit(void);
+            if (!hooked) { hooked = 1; atexit(log_opener_wait_atexit); }   /* every exit(): menu Exit, window close, Alt+F4 */
+            CloseHandle(pi.hThread);
+            if (log_proc) CloseHandle(log_proc);
+            log_proc = pi.hProcess;
+        }
+    }
+    free(dir); free(cmd);
+    return ok ? 1 : -1;
+}
+static void reap_log_opener(void) {}
+/* Exit right after Log folder: give explorer.exe up to 2 s to hand the folder to the shell, so the
+   launcher's kill-on-close job (when the game is in one) does not end it first */
+static void log_opener_wait(void) { if (log_proc) { WaitForSingleObject(log_proc, 2000); CloseHandle(log_proc); log_proc = NULL; } }
+void log_opener_wait_atexit(void) { log_opener_wait(); }
+#elif defined(__ANDROID__)
+static void reap_log_opener(void) {}
+static void log_opener_wait(void) {}
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+static pid_t log_pid[4];   /* running xdg-opens (one may run as long as the file manager it started) */
+static pid_t log_latest;   /* the one the row stands for: the last press in the open menu, else 0 */
+/* without waiting: an xdg-open that ended is reaped (menu passes and every vblank, so none is left
+   as a zombie after Resume); a failure is logged, and turns the row to "Could not open" only for
+   the latest press in the menu that is open */
+static void reap_log_opener(void) {
+    for (int i = 0; i < 4; i++) {
+        if (log_pid[i] <= 0) continue;
+        int st; pid_t r = waitpid(log_pid[i], &st, WNOHANG);
+        if (r == 0 || (r < 0 && errno == EINTR)) continue;   /* still running, or interrupted: try again later */
+        if (!(r == log_pid[i] && WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
+            LOG("menu: xdg-open could not open the log folder\n");
+            if (log_pid[i] == log_latest && g_menu_open) logs_state = -1;
+        }
+        if (log_pid[i] == log_latest) log_latest = 0;
+        log_pid[i] = 0;
+    }
+}
+static int open_log_folder(void) {
+    char *argv[] = { "xdg-open", ".", NULL };
+    reap_log_opener();
+    int i = 0; while (i < 4 && log_pid[i] > 0) i++;
+    log_latest = 0;            /* this press is the latest: an earlier opener no longer changes the row */
+    if (i == 4) return -2;     /* 4 still running: busy, try again */
+    /* everything the child needs is found before the fork: after a fork in a threaded process the
+       child may call only async-signal-safe functions (open, dup2, close, execve, _exit) */
+    static char path[4096];
+    const char *pe = getenv("PATH");   /* once per press, not a hot path */
+    path[0] = 0;
+    for (const char *s = pe && *pe ? pe : "/usr/local/bin:/usr/bin:/bin"; *s; ) {
+        const char *e = strchr(s, ':'); size_t l = e ? (size_t)(e - s) : strlen(s);
+        if (l && l + 10 < sizeof path) {
+            memcpy(path, s, l); memcpy(path + l, "/xdg-open", 10);
+            struct stat fst;   /* a regular executable file, not a folder named xdg-open */
+            if (stat(path, &fst) == 0 && S_ISREG(fst.st_mode) && access(path, X_OK) == 0) break;
+        }
+        path[0] = 0;
+        s += l + (e != NULL);
+    }
+    if (!path[0]) { LOG("menu: xdg-open is not on PATH\n"); return -1; }
+    struct rlimit rl; long mx = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY ? (long)rl.rlim_cur : 1L << 20;
+    if (mx > (1L << 20)) mx = 1L << 20;
+    pid_t p = fork();
+    if (p == 0) {   /* the child: no game files (disc image, log) held open by a long-lived file manager */
+        int nul = open("/dev/null", O_RDWR);
+        if (nul < 0 || dup2(nul, 0) < 0 || dup2(nul, 1) < 0 || dup2(nul, 2) < 0) _exit(126);
+        for (long fd = 3; fd < mx; fd++) close((int)fd);
+        execve(path, argv, environ);
+        _exit(127);   /* could not start: the reaper logs it and shows "Could not open" */
+    }
+    if (p < 0) return -1;
+    log_pid[i] = log_latest = p;
+    return 1;                  /* handed over; a failing exit status changes the row later */
+}
+static void log_opener_wait(void) {}   /* xdg-open is not in a job: it outlives the game */
+#endif
 
 /* the ini value of a setting, as the launcher writes it */
 static void ini_value(int i, char *out, size_t n) {
@@ -164,7 +281,7 @@ void menu_render(u32 *pix) {
         font_text(pix, w, h, label[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
         }
     }
@@ -219,7 +336,7 @@ void menu_render(u32 *pix) {
         RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             DrawTextA(mdc, v, -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }
@@ -324,6 +441,11 @@ static void run_menu(void) {
     back_request = 0;                       /* a Back pressed while the last menu closed is not for this one */
     pad_rumble_stop();
     sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */
+    reap_log_opener();
+    logs_state = 0;                               /* a Log folder result shows in the menu it was asked in */
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    log_latest = 0;                               /* earlier menus' openers no longer change the row */
+#endif
     snapshot();                             /* the panel is ready before it shows */
     g_menu_visible = 1;
     pad_prev = pad_menu_buttons();          /* the buttons that opened it are not presses */
@@ -332,7 +454,7 @@ static void run_menu(void) {
     while (!done) {
         gsgl_pump();
         /* a motor stop a pad refused is sent again once a second (pad_vsync does not run while paused) */
-        if (GetTickCount() - stop_at >= 1000) { stop_at = GetTickCount(); pad_rumble_stop(); }
+        if (GetTickCount() - stop_at >= 1000) { stop_at = GetTickCount(); pad_rumble_stop(); reap_log_opener(); }
         int act[24], n = 0;
         for (int k = 0; k < nkeys && n < 24; k++) act[n++] = keyq[k];
         nkeys = 0;
@@ -348,8 +470,13 @@ static void run_menu(void) {
             case A_OK:
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_EXIT) {
-                    if (exit_armed) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); exit(0); }
+                    if (exit_armed) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); log_opener_wait(); exit(0); }
                     exit_armed = 1;
+                } else if (sel == IT_LOGS) {
+#ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
+                    logs_state = open_log_folder();
+                    LOG("menu: log folder %s\n", logs_state > 0 ? "opened" : logs_state == -2 ? "busy (4 openers running)" : "could not be opened");
+#endif
                 } else change(sel, 1);
                 break;
             }
@@ -399,6 +526,7 @@ void menu_vsync(void) {
     if (ntest < 0) test_load();
     if (ntest > 0 && g_frame == test_at) open_request = 1;
     if (g_turbo_cli || !gsgl_window_shown()) return;
+    reap_log_opener();   /* Linux: an xdg-open that ended after Resume (no-op otherwise; no getenv) */
     int b = pad_menu_buttons();
     static int combo_prev;
     int combo = (b & PAD_MENU_CHORD) != 0;

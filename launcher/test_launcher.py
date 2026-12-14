@@ -854,6 +854,38 @@ def test_play_hands_the_watch_to_the_game_in_one_folder_mode(d):
         bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN = old
 
 
+def test_play_keeps_the_last_10_logs(d):
+    # each start moves bmx2.log to bmx2.1.log, .1 to .2 ... .8 to .9; the oldest (.9) goes; never a .10
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    open(P.exe, "w").close()
+    iso = os.path.join(d, "game.iso")
+    _make_iso(iso)
+    for n in range(0, 10):
+        with open(os.path.join(P.game, "bmx2.log" if n == 0 else "bmx2.%d.log" % n), "w") as f:
+            f.write("run-%d" % n)
+
+    class Proc:
+        pid = 4242
+
+        def wait(self, *a):
+            return 0
+    old = (bl.subprocess.Popen, bl.end_with_us)
+    try:
+        bl.subprocess.Popen, bl.end_with_us = (lambda args, **kw: Proc()), (lambda proc: None)
+        bl.play(P, _FakeConfig(disc=iso), lambda s: None)
+    finally:
+        bl.subprocess.Popen, bl.end_with_us = old
+
+    def text(name):
+        p = os.path.join(P.game, name)
+        return open(p).read() if os.path.isfile(p) else None
+    check(text("bmx2.log") == "", ("new log", text("bmx2.log")))
+    check([text("bmx2.%d.log" % n) for n in range(1, 10)] == ["run-%d" % n for n in range(0, 9)],
+          [text("bmx2.%d.log" % n) for n in range(1, 10)])
+    check(text("bmx2.10.log") is None, "no 11th log")
+
+
 def test_parse_args_both_disc_forms(d):
     check(bl.parse_args(["--root", "R", "--disc=a b.cue", "run", "--frames", "600"]) ==
           ("R", "a b.cue", False, ["run", "--frames", "600"]), "disc= form")
