@@ -30,6 +30,7 @@ typedef struct {
     int gamepad;            /* 0 = ignore gamepads (old key: config_load moves it to pad1/pad2 = keyboard/off) */
     int rumble;             /* 1 = gamepad vibration when the game asks for it */
     int deadzone;           /* stick deadzone in percent (0-50), or -1: the default (XInput's: left 24%, right 27%) */
+    int audio_latency;      /* sound output buffering: 0 low, 1 normal, 2 high (spu2.c; read at start) */
     int pad1;               /* player 1 (port 1): 1 a gamepad and the keyboard, 0 the keyboard alone */
     int pad2;               /* player 2 (port 2): 0 off, 1 the next gamepad (the first one when player 1 is the keyboard) */
     int keys[CFG_NKEYS][2]; /* virtual-key codes, 0 = none */

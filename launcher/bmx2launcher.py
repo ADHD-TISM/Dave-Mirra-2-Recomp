@@ -52,7 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 # The project's online home (GitHub "owner/name"). Empty while it is not published:
 # the launcher then uses the bmx2recomp folder next to it and Update says so.
 REPO = "ADHD-TISM/Dave-Mirra-2-Recomp"
-LAUNCHER_VERSION = "20"
+LAUNCHER_VERSION = "21"
 
 GAME_NAME = "Dave Mirra Freestyle BMX 2"
 GAME_SERIAL = "SLUS-20159"
@@ -1489,6 +1489,9 @@ SETTINGS = [
      "best at 1x, the same as bilinear once the 3D resolution fills the window)"),
     ("volume", "Audio", "Volume (%)", "choice", ["100", "75", "50", "25", "0"], "100",
      "Game sound volume in percent (music, effects and movie sound)"),
+    ("audio_latency", "Audio", "Sound delay", "choice", ["normal", "low", "high"], "normal",
+     "low = sound sooner (about 30 ms on Windows), but it may crackle on a busy PC; high = a little later, for a PC whose "
+     "sound crackles; normal = as before. Takes effect when the game starts"),
     ("log_level", "Debug", "Log detail", "choice", ["normal", "verbose"], "normal",
      "normal = the usual log (bmx2.log); verbose = also memory-card, pad and frame-timing lines for a bug report "
      "(a few MB an hour: set it back to normal afterwards)"),

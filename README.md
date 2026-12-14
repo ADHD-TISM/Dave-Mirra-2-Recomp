@@ -182,6 +182,10 @@ after every session. Without it, back the folder up yourself.
 
 ## Troubleshooting
 
+- **Sound crackles, or sound comes late:** set **Sound delay** in
+  RecompLauncher (`audio_latency` in `bmx2.ini`) and start the game again.
+  **High** gives a crackling PC more room; **Low** plays sound sooner (about
+  30 ms on Windows), but may crackle on a busy PC.
 - **The game crashed:** it saves a crash report in `game\crashes` (a small
   `.dmp` file on Windows and a `.txt` with the error), on your PC only:
   nothing is sent anywhere. The files contain folder paths, which can include

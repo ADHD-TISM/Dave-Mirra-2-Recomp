@@ -158,6 +158,16 @@
       "defaults": { "volume": "100" }
     },
     {
+      "id": "audio_latency", "label": "Sound delay", "group": "Game",
+      "help": "Low: sound sooner (about 30 ms on Windows), but it may crackle on a busy PC. High: a little later, for a PC whose sound crackles. Normal: as before. Takes effect when the game starts.",
+      "choices": [
+        { "label": "Normal", "set": { "audio_latency": "normal" } },
+        { "label": "Low", "set": { "audio_latency": "low" } },
+        { "label": "High", "set": { "audio_latency": "high" } }
+      ],
+      "defaults": { "audio_latency": "normal" }
+    },
+    {
       "id": "log_level", "label": "Log detail", "group": "Game",
       "help": "Verbose adds memory card, gamepad and frame-timing lines to the game's log, for a bug report (a few MB an hour). Set it back to Normal afterwards.",
       "choices": [

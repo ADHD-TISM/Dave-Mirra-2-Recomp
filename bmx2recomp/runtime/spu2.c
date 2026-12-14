@@ -16,6 +16,7 @@
  */
 #include "rt.h"
 #include "plat.h"
+#include "config.h"
 #ifdef _WIN32
 #include <mmsystem.h>
 #endif
@@ -380,22 +381,50 @@ static void wave_failed(MMRESULT e) {
 
 /* Buffers carry whatever is ready (256..WBUF frames). Silence is queued only
  * when fewer than two buffers are still playing, i.e. the device would
- * really run dry; otherwise the thread waits for the emulator to mix more. */
+ * really run dry; otherwise the thread waits for the emulator to mix more.
+ * bmx2.ini audio_latency (read at start) sets three limits:
+ *   queue_cap: frames queued at the device before the thread waits (0 = no cap)
+ *   drop_at:   frames waiting in the ring above which 1 in 256 is skipped
+ *   min_play:  buffers still playing below which silence is queued
+ * normal is the output as it always was; low keeps the queue short (less delay,
+ * more risk of crackle on a busy PC); high keeps more queued (for a PC whose
+ * sound crackles). */
 #define MINF 256
+static u32 queue_cap, drop_at = 3 * WBUF; static int min_play = 2;
+static volatile u64 lat_sum, lat_n;   /* the delay the thread sees (queued at the device + waiting in the ring), for the log */
+static void lat_report(void) {        /* at exit (any exit: the menu's, the window's, the frame limit's) */
+    u64 n = __atomic_load_n(&lat_n, __ATOMIC_ACQUIRE), s = __atomic_load_n(&lat_sum, __ATOMIC_ACQUIRE);
+    if (n) LOG("spu2: sound delay %.1f ms on average (queued at the device and waiting to be queued)\n",
+               (double)s / (double)n * 1000.0 / RATE);
+    else LOG("spu2: sound delay not measured (the run ended before frame 120)\n");
+}
 static DWORD WINAPI audio_thread(void *p) {
     (void)p;
+    int prev_pending = 0; DWORD progress = GetTickCount();
     for (;;) {
         WaitForSingleObject(wev, 5);
-        int pending = 0;
+        int pending = 0; u32 queued = 0;
         extern volatile int g_fast_forward;   /* fast-forward: drop what is left, so it does not play late after it */
         if (g_fast_forward) rd = __atomic_load_n(&wr, __ATOMIC_ACQUIRE);
-        for (int k = 0; k < NWBUF; k++) if (!(hdr[k].dwFlags & WHDR_DONE)) pending++;
+        for (int k = 0; k < NWBUF; k++) if (!(hdr[k].dwFlags & WHDR_DONE)) { pending++; queued += hdr[k].dwBufferLength / 4; }
+        DWORD now = GetTickCount();
+        if (pending < prev_pending) progress = now;   /* the device finished a buffer */
+        {   extern volatile int g_menu_open;
+            if (g_frame > 120 && !g_menu_open && !g_fast_forward) {
+                u64 q = queued + (__atomic_load_n(&wr, __ATOMIC_ACQUIRE) - rd);
+                __atomic_store_n(&lat_sum, lat_sum + q, __ATOMIC_RELAXED);
+                __atomic_store_n(&lat_n, lat_n + 1, __ATOMIC_RELEASE);
+            } }
+        /* low's cap waits only while the device plays: one that finished nothing for a second (gone) gets
+           its writes, so a refused write starts the recovery below */
+        int cap = queue_cap && now - progress < 1000;
         for (int k = 0; k < NWBUF; k++) {
             if (!(hdr[k].dwFlags & WHDR_DONE)) continue;
+            if (cap && queued >= queue_cap && pending >= min_play) break;   /* enough queued: wait */
             if (wfail && wr - rd > 2 * WBUF) rd = wr - 2 * WBUF;   /* refused for a while: no old sound when it returns */
             u32 avail = wr - rd, n = avail < WBUF ? avail : WBUF, next = rd;
             if (n < MINF) {
-                if (pending >= 2) break;                       /* still playing: wait for more */
+                if (pending >= min_play) break;                /* still playing: wait for more */
                 memset(wbuf[k], 0, MINF * 4); n = 0;           /* about to run dry: a little silence */
                 hdr[k].dwBufferLength = MINF * 4;
                 extern volatile int g_menu_open;
@@ -405,7 +434,7 @@ static DWORD WINAPI audio_thread(void *p) {
                 /* With vsync on the game runs at 60.00 Hz instead of 59.94, so it
                  * mixes 48048 frames a second for a 48000 device.
                  * While more than ~64 ms is waiting, skip 1 frame in 256 (inaudible). */
-                u32 r0 = rd, src = 0, drop = avail > 3 * WBUF;
+                u32 r0 = rd, src = 0, drop = avail > drop_at;
                 for (u32 i = 0; i < n; i++, src++) {
                     if (drop && i && (i & 255) == 0 && src + 1 < avail) { src++; n_spu_dropped++; }
                     wbuf[k][i] = ring[(r0 + src) & (RING - 1)];
@@ -413,6 +442,7 @@ static DWORD WINAPI audio_thread(void *p) {
                 next = r0 + src;
                 hdr[k].dwBufferLength = n * 4;
             }
+            queued += hdr[k].dwBufferLength / 4;
             hdr[k].dwFlags &= ~WHDR_DONE;
             MMRESULT e = waveOutWrite(wo, &hdr[k], sizeof hdr[k]);
             if (e != MMSYSERR_NOERROR) {   /* not queued: the buffer stays free and its sound stays in the ring */
@@ -424,6 +454,7 @@ static DWORD WINAPI audio_thread(void *p) {
             rd = next;
             pending++;
         }
+        prev_pending = pending;
     }
     return 0;
 }
@@ -434,14 +465,19 @@ void spu2_init(void) {
     if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
     wev = CreateEventA(NULL, FALSE, FALSE, NULL);
     if (!wave_open()) { LOG("spu2: cannot open audio output\n"); return; }
+    if (g_cfg.audio_latency == 0) { queue_cap = 2 * WBUF; drop_at = WBUF; }             /* low */
+    else if (g_cfg.audio_latency == 2) { drop_at = 6 * WBUF; min_play = 3; }            /* high */
+    atexit(lat_report);
     CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
     SetEvent(wev);
-    LOG("spu2: audio out 48 kHz stereo (waveOut, %d x %d frames)\n", NWBUF, WBUF);
+    LOG("spu2: audio out 48 kHz stereo (waveOut, %d x %d frames, latency %s)\n", NWBUF, WBUF,
+        g_cfg.audio_latency == 0 ? "low" : g_cfg.audio_latency == 2 ? "high" : "normal");
 }
 #else
 /* ---- host output on Linux (SDL2) and Android (AAudio): the device's thread pulls from the ring -- */
 static int primed;   /* 0: wait until 2 buffers are mixed (start-up, after running dry) */
 static volatile int pull_flush;   /* Android, after a pause: drop the sound mixed before it */
+static u32 pull_unit = WBUF;      /* the device's buffer: Linux sets it from audio_latency (Android keeps WBUF) */
 static void ring_pull(u32 *o, u32 want) {
     extern volatile int g_fast_forward;   /* fast-forward: drop what is left, as after a pause */
     if (__atomic_load_n(&pull_flush, __ATOMIC_ACQUIRE) || g_fast_forward) {
@@ -451,12 +487,12 @@ static void ring_pull(u32 *o, u32 want) {
     /* acquire: the frames below wr are written before it (the mixer's release store) */
     u32 avail = __atomic_load_n(&wr, __ATOMIC_ACQUIRE) - rd;
     if (!primed) {
-        if (avail < 2 * WBUF) { memset(o, 0, (size_t)want * 4); return; }
+        if (avail < 2 * pull_unit) { memset(o, 0, (size_t)want * 4); return; }
         primed = 1;
     }
     u32 n = avail < want ? avail : want;
-    /* as the waveOut thread: while more than ~64 ms is waiting, skip 1 frame in 256 */
-    u32 r0 = rd, src = 0, drop = avail > 3 * WBUF;
+    /* as the waveOut thread: while more than 3 device buffers are waiting, skip 1 frame in 256 */
+    u32 r0 = rd, src = 0, drop = avail > 3 * pull_unit;
     for (u32 i = 0; i < n; i++, src++) {
         if (drop && i && (i & 255) == 0 && src + 1 < avail) { src++; n_spu_dropped++; }
         o[i] = ring[(r0 + src) & (RING - 1)];
@@ -559,13 +595,19 @@ void spu2_init(void) {
     if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
     if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
     SDL_AudioSpec want = { 0 }, got;
-    want.freq = RATE; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = WBUF; want.callback = audio_pull;
+    /* audio_latency: low 512, normal 1024, high 2048 frames per pull (10.7 / 21.3 / 42.7 ms) */
+    pull_unit = g_cfg.audio_latency == 0 ? WBUF / 2 : g_cfg.audio_latency == 2 ? WBUF * 2 : WBUF;
+    want.freq = RATE; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = (Uint16)pull_unit; want.callback = audio_pull;
     SDL_AudioDeviceID dev;
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) || !(dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0))) {
+    /* the format fixed, the buffer size the device's own choice (got.samples then says it) */
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) || !(dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, SDL_AUDIO_ALLOW_SAMPLES_CHANGE))) {
         LOG("spu2: cannot open audio output (%s)\n", SDL_GetError()); return;
     }
+    if (got.samples) pull_unit = got.samples;
+    if (pull_unit > RING / 8) pull_unit = RING / 8;   /* priming (2x) and the trim (3x) must fit in the ring */
     SDL_PauseAudioDevice(dev, 0);
-    LOG("spu2: audio out 48 kHz stereo (SDL %s, %d frames per pull)\n", SDL_GetCurrentAudioDriver(), got.samples);
+    LOG("spu2: audio out 48 kHz stereo (SDL %s, %d frames per pull, latency %s)\n", SDL_GetCurrentAudioDriver(), got.samples,
+        g_cfg.audio_latency == 0 ? "low" : g_cfg.audio_latency == 2 ? "high" : "normal");
 }
 #endif
 #endif
