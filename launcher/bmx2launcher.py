@@ -1244,7 +1244,8 @@ def link_args(P):
     """The link options: Windows' LINK, on Linux SDL2, OpenGL and EGL (as build.sh), on macOS the frameworks (SDL2
     found next to the game) and Windows' 64 MB stack for the first thread, which runs the game there (main.c)."""
     if MAC:
-        return ["-F", P.sdl2dir, "-framework", SDL2_FRAMEWORK[:-10], "-framework", "OpenGL", "-Wl,-rpath,@executable_path",
+        return ["-F", P.sdl2dir, "-framework", SDL2_FRAMEWORK[:-10], "-framework", "OpenGL", "-framework", "CoreFoundation",
+                "-Wl,-rpath,@executable_path",
                 "-Wl,-stack_size,0x4000000", "-lm", "-lpthread"]
     return LINK if WIN else (sdl2_flags("libs") or ["-lSDL2"]) + ["-lGL", "-lEGL", "-lm", "-lpthread"]
 

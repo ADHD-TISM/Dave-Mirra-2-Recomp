@@ -31,6 +31,7 @@
 #define GL_SILENCE_DEPRECATION
 #include "plat.h"
 #include <OpenGL/gl3.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <SDL.h>
 #else
 /* Linux: SDL2 window + OpenGL 3.3 core context (GLX or EGL, SDL's choice); GL 1.1 from libGL */
@@ -427,9 +428,15 @@ int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 void plat_sdl_event(const SDL_Event *e);
 #ifdef __APPLE__
 /* macOS: AppKit may only be used from the first thread, which runs the game (main.c) and pumps
- * here. The graphics thread swaps (SDL_MAC_OPENGL_ASYNC_DISPATCH: its context updates go to the
- * first thread without waiting, so a first thread waiting for the graphics thread cannot hang
- * them) and reads the drawable size and refresh rate this keeps. */
+ * here. The graphics thread swaps, and reads the drawable size and refresh rate this keeps. When
+ * the window changed, SDL's swap has the first thread update the context and waits for that
+ * (dispatch_sync): the context is then never changed while the graphics thread draws (done
+ * without waiting, it crashed Apple's renderer mid-draw). The first thread serves those requests
+ * in gsgl_pump, and in gsgl_serve_main while it waits for the graphics thread (gsthread.c), so
+ * neither waits for the other forever. */
+void gsgl_serve_main(void) {
+    if (pthread_main_np()) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);   /* runs the main queue's work */
+}
 static u64 dr_size; static int dr_hz;   /* drawable width << 32 | height: one store, so never half a resize */
 static void keep_window_facts(void) {
     int w, h; SDL_GL_GetDrawableSize(win, &w, &h);
@@ -2215,9 +2222,6 @@ int gsgl_init(int show_window, int scale) {
     } else
 #endif
     {
-#ifdef __APPLE__
-    SDL_SetHint("SDL_MAC_OPENGL_ASYNC_DISPATCH", "1");   /* see gsgl_pump */
-#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { LOG("gs: SDL video: %s\n", SDL_GetError()); return 0; }
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)) LOG("gs: no gamepads (%s)\n", SDL_GetError());
     int ww = g_cfg.window_w ? g_cfg.window_w : 1280, wh = g_cfg.window_h ? g_cfg.window_h : (g_cfg.widescreen ? 720 : 960);

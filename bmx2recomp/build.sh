@@ -58,7 +58,7 @@ if [ -n "$LINUX" ]; then
   # no exe resources on Linux (the launcher's .desktop entry carries the icon)
   rm -f $OBJ/bmx2_res.o
   if [ -n "$MAC" ]; then   # the game runs on the first thread there (main.c): give it Windows' 64 MB stack
-    $CC -g $OBJ/*.o -o build/bmx2 $SDL_LIBS -framework OpenGL -Wl,-stack_size,0x4000000 -lm -lpthread
+    $CC -g $OBJ/*.o -o build/bmx2 $SDL_LIBS -framework OpenGL -framework CoreFoundation -Wl,-stack_size,0x4000000 -lm -lpthread
   else
     $CC -g $OBJ/*.o -o build/bmx2 $SDL_LIBS -lGL -lEGL -lm -lpthread
   fi

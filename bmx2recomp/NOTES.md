@@ -106,9 +106,13 @@ are older snapshots, kept for history.
 - Threads: Cocoa wants windows and events on the process's first thread, so on
   macOS the game stays on it (main.c skips Linux's 64 MB pthread) and links a
   64 MB stack (-Wl,-stack_size,0x4000000, as Windows' --stack). gsgl_pump keeps
-  the drawable size and refresh rate for the graphics thread, which swaps; the
-  hint SDL_MAC_OPENGL_ASYNC_DISPATCH = 1 sends its context updates to the first
-  thread without waiting (that thread may be waiting for the graphics thread).
+  the drawable size and refresh rate for the graphics thread, which swaps. After
+  a window change SDL's swap has the first thread update the context and waits
+  (dispatch_sync), so the context never changes mid-draw: with the update not
+  waited for (SDL_MAC_OPENGL_ASYNC_DISPATCH = 1) Apple's renderer crashed in a
+  polygon fill on GitHub's Mac. The first thread serves those requests in
+  gsgl_pump and, while it waits for the graphics thread, in gsgl_serve_main
+  (ring_wait_space, gsthread.c), so neither waits for the other forever.
   Guest-thread fibers switch the first thread's stack while AppKit runs on it:
   expected to be fine, not proven.
 - Retina: SDL_WINDOW_ALLOW_HIGHDPI; sizes are points, drawing uses pixels.

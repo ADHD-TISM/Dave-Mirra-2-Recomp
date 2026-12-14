@@ -1,7 +1,7 @@
 /* Checks this project's own code on a new host (the Mac port's first step), with no game data and no game code:
  *   cpu        the thread switch (fibers), the events and the VU's vector arithmetic
  *   gl N       gs_gl.c's shaders, blending, depth, colour wrap, textures and read-back at scale N, no window shown
- *   window     presents from a second thread while the first one pumps the events
+ *   window [noresize]  presents from a second thread while the first one pumps the events (and resizes the window)
  * Built by tools/port_check.sh. Exit code 0: all passed. gs_gl.c is included, not linked, to reach its statics. */
 #include "../runtime/gs_gl.c"
 #if defined(__x86_64__)
@@ -271,8 +271,15 @@ static void check_window(int resize) {
     DWORD t = GetTickCount();
     int n = 0, sized = 0;
     while (!__atomic_load_n(&present_ended, __ATOMIC_ACQUIRE) && GetTickCount() - t < 30000) {
-        gsgl_pump(); Sleep(2);
         n = __atomic_load_n(&presented, __ATOMIC_ACQUIRE);
+#ifdef __APPLE__
+        if (n >= 30 && n < 45) {   /* as the game waits for the graphics thread: no events, only its requests (gsgl_serve_main) */
+            if (resize && sized == 1) { sized = 2; LOG("window: resizing while waiting\n"); SDL_SetWindowSize(win, 800, 600); }
+            gsgl_serve_main(); Sleep(1);
+            continue;
+        }
+#endif
+        gsgl_pump(); Sleep(2);
         if (resize && n > 20 && !sized) {   /* a resize while the other thread presents */
             sized = 1; LOG("window: resizing\n"); SDL_SetWindowSize(win, 900, 700); LOG("window: resized\n");
         }

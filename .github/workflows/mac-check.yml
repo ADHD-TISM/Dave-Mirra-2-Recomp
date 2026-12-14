@@ -35,15 +35,16 @@ jobs:
         run: SDL2_FW="$RUNNER_TEMP/root/tools/sdl2" sh bmx2recomp/tools/port_check.sh
       - name: Crash details (when a check crashed)
         if: failure()
+        timeout-minutes: 3
         run: |
           P=bmx2recomp/build/port_check/port_check
           [ -f "$P" ] || exit 0
           for t in "window noresize" window; do
             echo "=== port_check $t under lldb"
-            lldb --batch -o run -o "thread backtrace all" -k "thread backtrace all" -k quit -- "$P" $t 2>&1 | tail -150
+            lldb --batch -o run -o "thread backtrace all" -k "thread backtrace all" -k "thread backtrace" -k quit -- "$P" $t 2>&1
           done
           ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -3
-          f=$(ls -t ~/Library/Logs/DiagnosticReports/port_check* 2>/dev/null | head -1); [ -z "$f" ] || head -c 20000 "$f"
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/port_check* 2>/dev/null | head -2); do echo "=== $f"; cat "$f"; done
       - name: Program file
         if: always()
         run: |

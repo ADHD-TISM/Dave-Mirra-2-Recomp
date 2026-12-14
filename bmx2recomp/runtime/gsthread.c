@@ -69,8 +69,14 @@ static void ring_wake(ring_t *r) {
     if (__atomic_load_n(&r->consumer_sleeping, __ATOMIC_ACQUIRE)) SetEvent(r->ev_work);
 }
 /* the producer waits for the consumer (room, frames, drain): 1 ms timeout, so a missed wake costs 1 ms at most */
+#ifdef __APPLE__
+void gsgl_serve_main(void);   /* gs_gl.c: the graphics thread's context updates wait for the first thread */
+#endif
 static void ring_wait_space(ring_t *r) {
     ring_wake(r);
+#ifdef __APPLE__
+    gsgl_serve_main();
+#endif
     __atomic_store_n(&r->producer_waiting, 1, __ATOMIC_SEQ_CST);
     WaitForSingleObject(r->ev_space, 1);   /* a wake missed between the caller's check and here costs 1 ms */
     __atomic_store_n(&r->producer_waiting, 0, __ATOMIC_RELEASE);

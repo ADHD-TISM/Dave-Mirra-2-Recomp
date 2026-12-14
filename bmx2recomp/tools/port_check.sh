@@ -28,7 +28,7 @@ $CC -O2 -w -DRC_DISABLE_LUA -I$RLA/include -I$RLA/third_party/rcheevos/include -
 $CC $CFLAGS -c tools/port_check.c -o "$OUT/port_check.o" || BAD="$BAD tools/port_check.c"
 [ -z "$BAD" ] || { echo "did not compile:$BAD"; exit 1; }
 case "$(uname -s)" in
-  Darwin) GL="-framework OpenGL -Wl,-stack_size,0x4000000" ;;   # the game's link: its first thread runs the game
+  Darwin) GL="-framework OpenGL -framework CoreFoundation -Wl,-stack_size,0x4000000" ;;   # the game's link: its first thread runs the game
   *) GL="-lGL -lEGL" ;;
 esac
 $CC -g "$OUT"/*.o -o "$OUT/port_check" $SDL_LIBS $GL -lm -lpthread
