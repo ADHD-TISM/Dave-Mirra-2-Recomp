@@ -22,6 +22,7 @@ typedef struct {
     int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */
     int stretch;            /* 1 = fill the window instead of 4:3 */
     char monitor[64];       /* bmx2.ini monitor: "" = auto (the old rule), "primary", or part of a monitor's name */
+    int log_verbose;        /* bmx2.ini log_level: 0 normal, 1 verbose (memory card, pads, frame timing) */
     int filter;             /* present filter: FILTER_* below */
     int frame_limit;        /* 0 = run as fast as possible */
     int vsync;              /* 1 = present in step with the display's refresh, 60 Hz or more (gs_gl.c choose_vsync) */

@@ -158,6 +158,15 @@
       "defaults": { "volume": "100" }
     },
     {
+      "id": "log_level", "label": "Log detail", "group": "Game",
+      "help": "Verbose adds memory card, gamepad and frame-timing lines to the game's log, for a bug report (a few MB an hour). Set it back to Normal afterwards.",
+      "choices": [
+        { "label": "Normal", "set": { "log_level": "normal" } },
+        { "label": "Verbose", "set": { "log_level": "verbose" } }
+      ],
+      "defaults": { "log_level": "normal" }
+    },
+    {
       "id": "pad1", "label": "Player 1", "group": "Controls",
       "help": "Gamepad 1: the first gamepad, and the keyboard too. Buttons have their PS2 names: Cross (Xbox A), Circle (B), Square (X), Triangle (Y), Select (Back; Share on DualShock 4, Create on DualSense). Select+Start opens the game's menu. Xbox pads are tested. PlayStation pads (DualShock 4, DualSense) should work but are untested: please report. From Steam: if a pad acts wrong, turn off Steam Input for the game.",
       "choices": [
