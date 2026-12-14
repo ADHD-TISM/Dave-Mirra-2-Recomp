@@ -197,8 +197,27 @@ static void ff_poll(void) {
         for (int k = 0; k < CFG_NKEYS; k++) for (int j = 0; j < 2; j++) if (g_cfg.keys[k][j] == VK_TAB) tab_bound = 1;
         if (tab_bound) LOG("fast-forward: Tab is a pad key in bmx2.ini, so there is no fast-forward key\n");
     }
+    /* FF_SCRIPT=<from>-<to>[,<from>-<to>...] (tests, as PAD_SCRIPT): Tab is held over those frames,
+       without needing the window in front. Read once. */
+    static int ns = -1; static u64 sf[8], st[8];
+    if (ns < 0) {
+        ns = 0;
+        const char *e = getenv("FF_SCRIPT");
+        while (e && *e && ns < 8) {   /* digits "-" digits, then "," or the end; anything else stops the list */
+            if (*e < '0' || *e > '9') break;
+            char *p; unsigned long long a = strtoull(e, &p, 10);
+            if (*p != '-' || p[1] < '0' || p[1] > '9') break;
+            unsigned long long b = strtoull(p + 1, &p, 10);
+            if ((*p != ',' && *p) || b > 100000000ull) break;   /* also no huge or overflowing end (19 days of frames) */
+            if (b > a) { sf[ns] = a; st[ns] = b; ns++; }
+            e = *p == ',' ? p + 1 : NULL;
+        }
+        if (ns) LOG("fast-forward: %d scripted spans (FF_SCRIPT)\n", ns);
+    }
+    int scripted = 0;
+    for (int i = 0; i < ns; i++) if (g_frame >= sf[i] && g_frame < st[i]) scripted = 1;
     extern volatile int g_menu_open; extern int gsgl_has_focus(void);
-    int on = !tab_bound && !g_menu_open && gsgl_has_focus() && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+    int on = !tab_bound && !g_menu_open && (scripted || (gsgl_has_focus() && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0));
     if (on) g_ff_quiet_until = g_frame + 60;   /* and one second after: the sound starts again */
     if (on != __atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE)) {   /* menu.c clears it when the menu opens */
         __atomic_store_n(&g_fast_forward, on, __ATOMIC_RELEASE);
