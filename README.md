@@ -142,6 +142,15 @@ surfaces, as on the PS2.
 
 They are kept in `game\bmx2.ini`, which also has the window size and the key
 bindings, with a comment on each line. Delete it to get the defaults back.
+
+**Monitor:** the game's pause menu (Esc) has a **Monitor** row: Auto, Primary,
+or one of your monitors by its own name (for example `Dell AW3418DW`). The
+window moves there at the next start. In `bmx2.ini` it is `monitor = auto`,
+`primary`, or any part of the name. If that monitor is not connected, the
+game opens on the primary one. Auto picks a 3440x1440 monitor, else a second
+monitor, else the primary one. Two monitors with the same name are told apart
+as `Name` and `Name#2`. On Linux under Wayland the desktop decides where a
+window opens, so this setting may have no effect there.
 In RecompLauncher, `game\` is inside the game's `recompdata` folder.
 
 ## Saves

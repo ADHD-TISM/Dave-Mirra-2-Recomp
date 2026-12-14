@@ -38,19 +38,33 @@ volatile int g_menu_visible;       /* gs_gl.c: draw the overlay */
 static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
-enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE,
+enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_MONITOR,
        IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_VERSION, IT_LOGS, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
-    "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution",
+    "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Monitor",
     "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Version", "Log folder", "Exit game",
 };
+/* Monitor row (gs_gl.c: the monitors found at start-up; config.c monitor_choose): Auto, Primary, then
+   each monitor by its own name; the window moves there at the next start */
+int gsgl_monitor_count(void); const char *gsgl_monitor_name(int i);
+static char monitor_start[64]; static int monitor_start_set;   /* bmx2.ini monitor when the game started */
+static const char *row_label(int i) {
+    if (i == IT_MONITOR && monitor_start_set && strcmp(monitor_start, g_cfg.monitor)) return "Monitor (next start)";
+    return label[i];
+}
+static int monitor_index(void) {   /* 0 Auto, 1 Primary, 2 + n a monitor by its full name; -1 other text */
+    if (!g_cfg.monitor[0]) return 0;
+    if (!_stricmp(g_cfg.monitor, "primary")) return 1;
+    for (int k = 0; k < gsgl_monitor_count(); k++) if (!strcmp(g_cfg.monitor, gsgl_monitor_name(k))) return 2 + k;
+    return -1;
+}
 extern char g_version[64];   /* main.c: BMX2_VERSION, or "development build" */
 static int logs_state;   /* Log folder row: 0 not used yet, 1 opened, -1 could not open */
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
     [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_VOLUME] = "volume", [IT_PAD1] = "pad1",
-    [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2",
+    [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2", [IT_MONITOR] = "monitor",
 };
 
 static int sel = IT_RESUME, exit_armed, dirty[IT_N];
@@ -71,6 +85,18 @@ static void value_text(int i, char *out, size_t n) {
     case IT_SCALE: { int s = gsgl_scale_setting();
                      if (!s) snprintf(out, n, "Match window (now %dx)", gsgl_scale());
                      else snprintf(out, n, "%dx%s", s, s == 1 ? " (PS2)" : ""); break; }
+#ifdef __ANDROID__
+    case IT_MONITOR: snprintf(out, n, "%s", "Not on Android"); break;
+#else
+    case IT_MONITOR: { int m = monitor_index();
+        const char *s = m == 0 ? "Auto" : m == 1 ? "Primary" : g_cfg.monitor;   /* -1: the text in bmx2.ini */
+        size_t len = strlen(s);
+        if (len <= 17) { snprintf(out, n, "%s", s); break; }               /* the value column holds about 17 */
+        const char *hash = m >= 2 ? strrchr(s, '#') : NULL;                /* "Name#2": the #2 stays visible */
+        size_t keep = hash && strlen(hash) <= 3 ? 14 - strlen(hash) : 14;
+        while (keep > 0 && ((unsigned char)s[keep] & 0xc0) == 0x80) keep--;   /* not inside a UTF-8 character */
+        snprintf(out, n, "%.*s...%s", (int)keep, s, hash && strlen(hash) <= 3 ? hash : ""); break; }
+#endif
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
@@ -209,6 +235,7 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_VOLUME: snprintf(out, n, "%d", g_spu_volume); break;
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "gamepad1" : "keyboard"); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 ? "gamepad" : "off"); break;
+    case IT_MONITOR: snprintf(out, n, "%s", g_cfg.monitor[0] ? g_cfg.monitor : "auto"); break;
     default: snprintf(out, n, "%d", i == IT_WIDE ? g_cfg.widescreen : i == IT_VSYNC ? g_cfg.vsync :
                       g_cfg.rumble); break;
     }
@@ -236,6 +263,18 @@ static void change(int i, int dir) {
     case IT_PAD1: g_cfg.pad1 = !g_cfg.pad1; break;
     case IT_RUMBLE: g_cfg.rumble = !g_cfg.rumble; break;
     case IT_PAD2: g_cfg.pad2 = !g_cfg.pad2; break;
+    case IT_MONITOR: {   /* Auto, Primary, each monitor; text bmx2.ini had that names none of them starts at Auto */
+#ifdef __ANDROID__
+        return;
+#else
+        int count = 2 + gsgl_monitor_count(), m = monitor_index();
+        m = m < 0 ? (dir > 0 ? 0 : count - 1) : (m + dir + count) % count;
+        if (m == 0) g_cfg.monitor[0] = 0;
+        else if (m == 1) snprintf(g_cfg.monitor, sizeof g_cfg.monitor, "primary");
+        else snprintf(g_cfg.monitor, sizeof g_cfg.monitor, "%s", gsgl_monitor_name(m - 2));
+        break;
+#endif
+    }
     default: return;
     }
     dirty[i] = 1;
@@ -253,13 +292,13 @@ static int menu_h(void) { return 96 + IT_N * ROW + 64; }
 void menu_size(int *w, int *h) { *w = MW; *h = menu_h(); }
 
 /* rows / values copied under the lock: the renderer may run on the GS stage */
-static struct { int sel; char val[IT_N][48]; } snap;
+static struct { int sel; char val[IT_N][48]; char lab[IT_N][32]; } snap;
 static void snapshot(void) {
-    char val[IT_N][48] = { { 0 } };          /* zeroed past each string: compared whole below */
-    for (int i = 0; i < IT_N; i++) value_text(i, val[i], sizeof val[i]);
+    char val[IT_N][48] = { { 0 } }, lab[IT_N][32] = { { 0 } };   /* zeroed past each string: compared whole below */
+    for (int i = 0; i < IT_N; i++) { value_text(i, val[i], sizeof val[i]); snprintf(lab[i], sizeof lab[i], "%s", row_label(i)); }
     AcquireSRWLockExclusive(&lock);
-    int same = snap.sel == sel && !memcmp(snap.val, val, sizeof val);
-    snap.sel = sel; memcpy(snap.val, val, sizeof val);
+    int same = snap.sel == sel && !memcmp(snap.val, val, sizeof val) && !memcmp(snap.lab, lab, sizeof lab);
+    snap.sel = sel; memcpy(snap.val, val, sizeof val); memcpy(snap.lab, lab, sizeof lab);
     ReleaseSRWLockExclusive(&lock);
     if (!same) touched();   /* the presenting thread draws and uploads it again */
 }
@@ -275,7 +314,7 @@ void menu_render(u32 *pix) {
     int w = MW, h = menu_h();
     font_init();
     AcquireSRWLockShared(&lock);
-    int s = snap.sel; char val[IT_N][48]; memcpy(val, snap.val, sizeof val);
+    int s = snap.sel; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
     ReleaseSRWLockShared(&lock);
     font_fill(pix, w, h, 0, 0, w, h, C3(18, 20, 26));
     font_text(pix, w, h, "Paused", 40, 1, 32, 24, w - 32, 80, 0, C3(255, 255, 255));
@@ -283,7 +322,7 @@ void menu_render(u32 *pix) {
         int y = 96 + i * ROW;
         if (is_header(i)) { font_text(pix, w, h, label[i], 22, 1, 32, y + 10, w - 32, y + ROW, 0, C3(120, 170, 235)); continue; }
         if (i == s) font_fill(pix, w, h, 20, y, w - 20, y + ROW - 4, C3(40, 92, 170));
-        font_text(pix, w, h, label[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
+        font_text(pix, w, h, lab[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
         if (val[i][0]) {
             char v[64];
             if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
@@ -313,7 +352,7 @@ void menu_render(u32 *pix) {
     }
     if (!bits) { memset(pix, 0, (size_t)w * h * 4); return; }
     AcquireSRWLockShared(&lock);
-    int s = snap.sel; char val[IT_N][48]; memcpy(val, snap.val, sizeof val);
+    int s = snap.sel; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
     ReleaseSRWLockShared(&lock);
 
     RECT all = { 0, 0, w, h };
@@ -336,7 +375,7 @@ void menu_render(u32 *pix) {
         SelectObject(mdc, f_norm);
         SetTextColor(mdc, i == IT_EXIT ? RGB(255, 140, 130) : RGB(235, 235, 235));
         RECT lr = { 48, y, w / 2 + 40, y + ROW - 4 };
-        DrawTextA(mdc, label[i], -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextA(mdc, lab[i], -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SetTextColor(mdc, RGB(255, 255, 255));
         RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
         if (val[i][0]) {
@@ -426,7 +465,7 @@ static void move(int d) {
    Exit game and when the window is closed). A failed write (bmx2.ini locked
    for a moment) keeps them pending: the next close or the exit tries again. */
 int menu_save_pending(void) {
-    const char *keys[IT_N], *vals[IT_N]; char buf[IT_N][32]; int nk = 0;
+    const char *keys[IT_N], *vals[IT_N]; char buf[IT_N][72]; int nk = 0;   /* a monitor name: 63 + "#n" */
     for (int i = 0; i < IT_N; i++) {
         if (!dirty[i] || !ini_key[i]) continue;
         ini_value(i, buf[nk], sizeof buf[nk]);
@@ -448,6 +487,9 @@ static void run_menu(void) {
     sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
     logs_state = 0;                               /* a Log folder result shows in the menu it was asked in */
+    if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
+        snprintf(monitor_start, sizeof monitor_start, "%s", g_cfg.monitor); monitor_start_set = 1;
+    }
 #if !defined(_WIN32) && !defined(__ANDROID__)
     log_latest = 0;                               /* earlier menus' openers no longer change the row */
 #endif

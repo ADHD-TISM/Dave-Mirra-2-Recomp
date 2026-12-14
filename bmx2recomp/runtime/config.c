@@ -67,6 +67,59 @@ static char *trim(char *s) {
 static int pad1_given, pad2_old_first, pad2_old;
 int config_save(const char *const *keys, const char *const *vals, int nkeys);
 
+/* gs_gl.c: which of n monitors the window opens on, for bmx2.ini monitor (want: "" auto, "primary", or
+   part of a monitor's own name, case ignored). *how: 0 auto rule, 1 primary asked, 2 name matched,
+   3 name not connected (primary used). -1 = none (n == 0). */
+static int ci_contains(const char *hay, const char *needle) {
+    size_t nl = strlen(needle);
+    if (!nl) return 0;
+    for (; *hay; hay++) if (!_strnicmp(hay, needle, nl)) return 1;
+    return 0;
+}
+int monitor_choose(int n, const char *const *names, const int *primary, const int *wide3440, int wide_last, const char *want, int *how) {
+    int prim = -1, i;
+    for (i = 0; i < n; i++) if (primary[i]) { prim = i; break; }
+    if (prim < 0 && n > 0) prim = 0;
+    if (want && want[0] && _stricmp(want, "primary")) {
+        /* "Name#k" (the menu writes it when monitors share a name): the k-th monitor named exactly so;
+           else the first exact name, then the first one containing the text (case ignored) */
+        for (i = 0; i < n; i++) if (!_stricmp(names[i], want)) { *how = 2; return i; }   /* a name that itself ends in #k */
+        char base[64]; int k = 1;
+        snprintf(base, sizeof base, "%s", want);
+        char *h = strrchr(base, '#');
+        if (h && h[1] >= '1' && h[1] <= '9' && (!h[2] || (h[2] >= '0' && h[2] <= '9' && !h[3]))) {   /* #2 .. #99 */
+            int v = atoi(h + 1);
+            if (v >= 2) { k = v; *h = 0; }
+        }
+        int kth = k > 1;
+        for (i = 0; i < n; i++) if (!_stricmp(names[i], base) && --k == 0) { *how = 2; return i; }
+        if (kth) { *how = 3; return prim; }   /* "Name#2" and that second one is not connected: the primary one */
+        for (i = 0; i < n; i++) if (ci_contains(names[i], base)) { *how = 2; return i; }
+        *how = 3; return prim;
+    }
+    if (want && !_stricmp(want, "primary")) { *how = 1; return prim; }
+    *how = 0;   /* auto: a 3440x1440 monitor (as before: Windows took the last one, Linux the first), else any
+                   non-primary one, else the primary one */
+    if (wide_last) { for (i = n - 1; i >= 0; i--) if (wide3440[i]) return i; }
+    else for (i = 0; i < n; i++) if (wide3440[i]) return i;
+    for (i = 0; i < n; i++) if (!primary[i]) return i;
+    return prim;
+}
+/* a monitor's name cut to 56 bytes at a UTF-8 character boundary, so "Name#k" fits bmx2.ini's 63 */
+void monitor_cut_name(char *s) {
+    size_t i = strlen(s);
+    if (i <= 56) return;
+    i = 56;
+    while (i > 0 && ((unsigned char)s[i] & 0xc0) == 0x80) i--;   /* not inside a character */
+    s[i] = 0;
+}
+/* the menu's name for monitor i of n: its own name, or "Name#k" when an earlier one has the same name */
+void monitor_key(int n, const char *const *names, int i, char *out, size_t sz) {
+    int k = 1;
+    for (int j = 0; j < i && j < n; j++) if (!_stricmp(names[j], names[i])) k++;
+    if (k == 1) snprintf(out, sz, "%s", names[i]); else snprintf(out, sz, "%s#%d", names[i], k);
+}
+
 static int as_bool(const char *v) { return !_stricmp(v, "1") || !_stricmp(v, "on") || !_stricmp(v, "true") || !_stricmp(v, "yes"); }
 
 static void set(const char *k, char *v, int line) {
@@ -82,6 +135,10 @@ static void set(const char *k, char *v, int line) {
     }
     else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = as_bool(v);
     else if (!_stricmp(k, "aspect")) g_cfg.stretch = !_stricmp(v, "stretch");
+    else if (!_stricmp(k, "monitor")) {   /* auto (or empty) | primary | part of a monitor's name (gs_gl.c) */
+        if (!_stricmp(v, "auto")) g_cfg.monitor[0] = 0;
+        else snprintf(g_cfg.monitor, sizeof g_cfg.monitor, "%s", v);
+    }
     else if (!_stricmp(k, "filter")) {
         if (!_stricmp(v, "nearest")) g_cfg.filter = FILTER_NEAREST;
         else if (!_stricmp(v, "bilinear")) g_cfg.filter = FILTER_BILINEAR;
