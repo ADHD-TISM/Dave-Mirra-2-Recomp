@@ -418,9 +418,10 @@ static SDL_Window *win;
 static SDL_GLContext glctx;
 static int is_full;
 static void set_fullscreen(int on) {
+    is_full = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;   /* the window's own state (macOS: its title-bar button too) */
     if (on == is_full) return;
-    SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);   /* borderless on the window's monitor */
-    is_full = on;
+    if (SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0)   /* borderless on the window's monitor */
+        is_full = on;
 }
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 void plat_sdl_event(const SDL_Event *e);
@@ -429,11 +430,11 @@ void plat_sdl_event(const SDL_Event *e);
  * here. The graphics thread swaps (SDL_MAC_OPENGL_ASYNC_DISPATCH: its context updates go to the
  * first thread without waiting, so a first thread waiting for the graphics thread cannot hang
  * them) and reads the drawable size and refresh rate this keeps. */
-static int dr_w, dr_h, dr_hz;
+static u64 dr_size; static int dr_hz;   /* drawable width << 32 | height: one store, so never half a resize */
 static void keep_window_facts(void) {
     int w, h; SDL_GL_GetDrawableSize(win, &w, &h);
     SDL_DisplayMode m; int i = SDL_GetWindowDisplayIndex(win), hz = i >= 0 && !SDL_GetCurrentDisplayMode(i, &m) ? m.refresh_rate : 0;
-    __atomic_store_n(&dr_w, w, __ATOMIC_RELAXED); __atomic_store_n(&dr_h, h, __ATOMIC_RELAXED); __atomic_store_n(&dr_hz, hz, __ATOMIC_RELAXED);
+    __atomic_store_n(&dr_size, (u64)(u32)w << 32 | (u32)h, __ATOMIC_RELAXED); __atomic_store_n(&dr_hz, hz, __ATOMIC_RELAXED);
 }
 
 /* BMX2_WATCH_PID=<pid>: the launcher's program, our parent, which RecompLauncher's Close Game ends. When it is
@@ -441,13 +442,13 @@ static void keep_window_facts(void) {
  * WATCH_WAIT_MS later. Before the window exists there is nothing to save, so the game just ends. */
 #define WATCH_WAIT_MS 10000
 static pid_t watch_pid;
+static int quit_req;   /* set by the watch thread, seen by gsgl_pump (an event could be lost: the queue can be full) */
 static void *watch_program(void *p) {
     (void)p;
     while (getppid() == watch_pid) Sleep(500);
     LOG("gs: the program that started the game has ended: closing the game\n");
     if (!__atomic_load_n(&win, __ATOMIC_ACQUIRE)) { LOG("gs: no window yet: the game ends\n"); _exit(1); }
-    SDL_Event q; memset(&q, 0, sizeof q); q.type = SDL_QUIT;
-    SDL_PushEvent(&q);   /* gsgl_pump takes it on the first thread */
+    __atomic_store_n(&quit_req, 1, __ATOMIC_RELEASE);   /* gsgl_pump, on the first thread, closes the game */
     Sleep(WATCH_WAIT_MS);
     LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
     _exit(1);
@@ -466,7 +467,7 @@ void gsgl_watch_program(void) {
 void gsgl_pump(void) {
     SDL_Event e;
 #ifdef __APPLE__
-    if (win) keep_window_facts();
+    if (__atomic_load_n(&quit_req, __ATOMIC_ACQUIRE)) { LOG("gs: window closed\n"); menu_save_pending(); exit(0); }
 #endif
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
@@ -474,7 +475,7 @@ void gsgl_pump(void) {
         case SDL_KEYDOWN: {
             int vk = plat_vk_from_scancode(e.key.keysym.scancode);
             if (vk == VK_F11 || (vk == VK_RETURN && (e.key.keysym.mod & KMOD_ALT))) {   /* F11 or Alt+Enter */
-                if (!e.key.repeat) set_fullscreen(!is_full);
+                if (!e.key.repeat) set_fullscreen(!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
                 break;
             }
             if (vk) menu_on_key((WPARAM)vk, e.key.repeat ? (LPARAM)1 << 30 : 0);   /* Esc opens the in-game menu */
@@ -482,6 +483,9 @@ void gsgl_pump(void) {
         case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: plat_sdl_event(&e); break;
         }
     }
+#ifdef __APPLE__
+    if (win) keep_window_facts();   /* after the events: a resize or fullscreen change is in at once */
+#endif
 }
 /* The window goes on the Dell AW3418DW: the 3440x1440 monitor, else any
  * non-primary one, else the primary one (display 0; one monitor: gsgl_init
@@ -506,7 +510,7 @@ static void find_monitor(void) {
     }
 }
 int gsgl_window_shown(void) { return win && shown; }
-int gsgl_is_fullscreen(void) { return is_full; }
+int gsgl_is_fullscreen(void) { return win ? (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0 : is_full; }
 void gsgl_set_fullscreen(int on) { if (win && shown) set_fullscreen(on); }
 static volatile int vsync_recheck, scale_req;
 void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
@@ -514,7 +518,7 @@ void gsgl_request_scale(int s) { scale_req = s; }
 int gsgl_scale(void) { return scale_req ? scale_req : S; }
 int gsgl_has_focus(void) { return win && shown && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS); }
 #ifdef __APPLE__
-static void client_size(int *w, int *h) { *w = __atomic_load_n(&dr_w, __ATOMIC_RELAXED); *h = __atomic_load_n(&dr_h, __ATOMIC_RELAXED); }
+static void client_size(int *w, int *h) { u64 s = __atomic_load_n(&dr_size, __ATOMIC_RELAXED); *w = (int)(s >> 32); *h = (int)(u32)s; }
 #else
 static void client_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
 #endif

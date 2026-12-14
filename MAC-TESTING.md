@@ -8,6 +8,8 @@ The Mac version is new and has not run on a real Mac yet. You would be the first
 - macOS 13 or newer.
 - Your own copy of Dave Mirra Freestyle BMX 2 (USA, SLUS-20159, version 1.00): a .bin with its .cue, an .iso, or a .chd.
 - About 2 GB of free space.
+- A Terminal that runs natively: `uname -m` must print `arm64`. If it prints `x86_64`, Terminal is set to
+  "Open using Rosetta" (Finder > Applications > Utilities > Terminal > Get Info): turn that off.
 
 WARNING: The game folder this makes holds code translated from your disc. Never share or upload that folder.
 Send only the files named under "What to send back".
@@ -56,7 +58,7 @@ its setup step.
 
 - Keyboard: arrows move, K or Space is Cross, L Circle, J Square, I Triangle, Enter Start.
 - Esc opens the game's menu (picture, sound, controls, exit).
-- F11 switches fullscreen.
+- F11 or Option+Return switches fullscreen. On a Mac keyboard F11 may need the fn key.
 - Gamepads: Xbox, PlayStation and Switch Pro pads through SDL2.
 
 ## What to check

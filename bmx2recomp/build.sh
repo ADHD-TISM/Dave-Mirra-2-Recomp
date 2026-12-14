@@ -7,9 +7,13 @@ cd "$(dirname "$0")"
 case "$(uname -s)" in Linux) LINUX=1 MAC= ;; Darwin) LINUX=1 MAC=1 ;; *) LINUX= MAC= ;; esac   # LINUX: any POSIX build
 if [ -n "$LINUX" ]; then
   if [ -z "$CC" ]; then if command -v clang >/dev/null; then CC=clang; else CC=gcc; fi; fi
-  SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2) || { echo "SDL2 development files are missing (Debian/Ubuntu: apt install libsdl2-dev)"; exit 1; }
+  if [ -n "$MAC" ] && [ -n "$SDL2_FW" ]; then   # macOS: a folder with SDL2.framework (the setup program's tools/sdl2)
+    SDL_CFLAGS="-I$SDL2_FW/SDL2.framework/Headers"; SDL_LIBS="-F$SDL2_FW -framework SDL2 -Wl,-rpath,$SDL2_FW"
+  else
+    SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2) || { echo "SDL2 development files are missing (Debian/Ubuntu: apt install libsdl2-dev; macOS: set SDL2_FW to a folder with SDL2.framework)"; exit 1; }
+    SDL_LIBS=$(sdl2-config --libs 2>/dev/null || pkg-config --libs sdl2)
+  fi
   SDL_CFLAGS="$SDL_CFLAGS -Wno-misleading-indentation"   # gcc's style warning on one-line ifs the code uses throughout
-  SDL_LIBS=$(sdl2-config --libs 2>/dev/null || pkg-config --libs sdl2)
 else
   CC=${CC:-clang}
   SDL_CFLAGS=

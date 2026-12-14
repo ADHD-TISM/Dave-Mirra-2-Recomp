@@ -32,11 +32,12 @@ def windows_flow(test):
 @contextlib.contextmanager
 def linux_flow():
     """The launcher's Linux paths (system compiler, SDL2), on any system."""
-    old, bl.WIN = bl.WIN, False
+    old = bl.WIN, bl.MAC
+    bl.WIN, bl.MAC = False, False
     try:
         yield
     finally:
-        bl.WIN = old
+        bl.WIN, bl.MAC = old
 
 
 def check(cond, what):
@@ -1170,14 +1171,19 @@ def test_sdl_unmarked_folder_is_not_current(d):
 @contextlib.contextmanager
 def mac_flow():
     """The launcher's macOS paths (Apple's command line tools, SDL2.framework), on any system."""
-    old = bl.WIN, bl.MAC
+    old, machine = (bl.WIN, bl.MAC), bl.platform.machine
     bl.WIN, bl.MAC = False, True
+    bl.platform.machine = lambda: mac_flow.machine
     bl._linux_missing.clear()
     try:
         yield
     finally:
         bl.WIN, bl.MAC = old
+        bl.platform.machine = machine
         bl._linux_missing.clear()
+
+
+mac_flow.machine = "arm64"
 
 
 def test_mac_links_frameworks_and_a_big_first_thread_stack(d):
@@ -1205,6 +1211,20 @@ def test_mac_without_command_line_tools_says_how_to_get_them(d):
             bl.subprocess.run = old
 
 
+def test_mac_under_rosetta_is_refused(d):
+    mac_flow.machine = "x86_64"
+    try:
+        with mac_flow():
+            expect_fail(lambda: bl.install_toolchain(bl.Paths(d), lambda s: None, downloads=False), "Rosetta")
+    finally:
+        mac_flow.machine = "arm64"
+
+
+def test_mac_setup_downloads_nothing_before_consent(d):
+    with mac_flow(), _Stubs(mac_missing=lambda P: [], install_sdl2_mac=lambda P, log: (_ for _ in ()).throw(AssertionError("downloaded"))):
+        bl.install_toolchain(bl.Paths(d), lambda s: None, downloads=False)
+
+
 def test_mac_sdl2_goes_next_to_the_game(d):
     with mac_flow():
         P = bl.Paths(d)
@@ -1215,8 +1235,11 @@ def test_mac_sdl2_goes_next_to_the_game(d):
         bl._mark_tool(P.sdl2dir, bl.SDL2_MAC_NAME)
         check(bl.sdl2_mac_current(P), "marked SDL2 not current")
         os.makedirs(P.game)
-        bl.ensure_sdl(P, False, lambda s: None)
+        bl.place_sdl2_mac(P, lambda s: None)
         check(os.path.isfile(os.path.join(P.game, "SDL2.framework", "SDL2")), files_under(P.game))
+        shutil.rmtree(os.path.join(P.game, "SDL2.framework"))      # lost from an install: put back
+        bl.ensure_sdl(P, False, lambda s: None)
+        check(os.path.isfile(os.path.join(P.game, "SDL2.framework", "SDL2")), "not repaired")
         bl._mark_tool(P.sdl2dir, "SDL2-0.0.0")
         check(not bl.sdl2_mac_current(P), "another version counts as current")
 

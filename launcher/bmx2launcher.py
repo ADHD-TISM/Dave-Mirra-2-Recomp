@@ -499,7 +499,10 @@ def mac_missing(P):
         ok = subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0
     except OSError:
         ok = False
-    if not ok or not P.clang:
+    if platform.machine().lower() != "arm64":   # an x86-64 Python or Terminal under Rosetta: builds for Intel
+        miss.append("a native Apple Silicon run (this one is %s: open Terminal without \"Open using Rosetta\")"
+                    % platform.machine())
+    elif not ok or not P.clang:
         miss.append(MAC_TOOLS)
     elif not P.tool_python:
         miss.append("Python 3 (it comes with " + MAC_TOOLS + ")")
@@ -535,6 +538,33 @@ def install_sdl2_mac(P, log):
     _mark_tool(tmp, SDL2_MAC_NAME)
     replace_dir(tmp, P.sdl2dir)
     os.remove(z)
+
+
+def place_sdl2_mac(P, log):
+    """macOS: SDL2.framework from tools/sdl2 next to the game (its rpath is @executable_path), when it is not there
+    already in this version. Raises Fail when it cannot be put there."""
+    dst = os.path.join(P.game, SDL2_FRAMEWORK)
+    mark = os.path.join(P.game, "sdl2-version.txt")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            have = f.read().strip()
+    except OSError:
+        have = ""
+    if have == SDL2_MAC_NAME and os.path.isfile(os.path.join(dst, "SDL2")):
+        return
+    if not sdl2_mac_current(P):
+        raise Fail("SDL2 is not downloaded yet (download)")
+    try:
+        os.makedirs(P.game, exist_ok=True)
+        if os.path.exists(mark):
+            os.remove(mark)
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(os.path.join(P.sdl2dir, SDL2_FRAMEWORK), dst, symlinks=True)
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(SDL2_MAC_NAME + "\n")
+    except OSError as e:
+        raise Fail("cannot put SDL2 next to the game (%s)" % e)
+    log("SDL2 placed next to the game")
 
 
 def linux_missing(P):
@@ -600,12 +630,13 @@ def toolchain_ok(P):
     return compiler_current(P) and python_current(P)
 
 
-def install_toolchain(P, log):
+def install_toolchain(P, log, downloads=True):
+    """The build tools. downloads=False (macOS): only check the system's, download nothing (SDL2 waits for consent)."""
     if not WIN:     # nothing to download (macOS: SDL2): the system's packages
         miss = linux_missing(P)
         if miss:
             raise Fail("Missing: %s. Install them, then run the setup again.%s" % (", ".join(miss), "" if MAC else " " + LINUX_PACKAGES))
-        if MAC and not sdl2_mac_current(P):
+        if MAC and downloads and not sdl2_mac_current(P):
             install_sdl2_mac(P, log)
         log("build tools: %s and %s" % (P.clang, P.tool_python))
         return
@@ -647,19 +678,11 @@ def ensure_sdl(P, accept, log):
     accept), then copied into game/ when missing or different. Best effort: a failure is logged and the game keeps
     to XInput pads. macOS: SDL2.framework (install_toolchain) next to the game, which needs it."""
     if MAC:
-        dst = os.path.join(P.game, SDL2_FRAMEWORK)
-        mark = os.path.join(P.game, "sdl2-version.txt")
-        try:
-            with open(mark, encoding="utf-8") as f:
-                have = f.read().strip()
-        except OSError:
-            have = ""
-        if os.path.isdir(P.game) and sdl2_mac_current(P) and not (have == SDL2_MAC_NAME and os.path.isdir(dst)):
-            shutil.rmtree(dst, ignore_errors=True)
-            shutil.copytree(os.path.join(P.sdl2dir, SDL2_FRAMEWORK), dst, symlinks=True)
-            with open(mark, "w", encoding="utf-8") as f:
-                f.write(SDL2_MAC_NAME + "\n")
-            log("SDL2 placed next to the game")
+        if os.path.isdir(P.game) and sdl2_mac_current(P):
+            try:
+                place_sdl2_mac(P, log)   # compile_game places it too; this repairs an install that lost it
+            except Fail as e:
+                log("SDL2: %s" % e)
         return
     if not WIN:
         return
@@ -1260,7 +1283,8 @@ def build_key(P):
              if not os.path.isabs(a)]
     flags += [a for a in _flags(P, os.path.join(P.project, "third_party", "rl_achievements_all.c"))   # its -D/-I too
               if not os.path.isabs(a)]
-    h.update(repr((link_args(P), compiler_id(P), flags, RES_ARGS)).encode())   # the compile, icon and link recipe, the compiler
+    link = [a.replace(P.sdl2dir, "<sdl2>") for a in link_args(P)]     # a moved data folder keeps its build
+    h.update(repr((link, compiler_id(P), flags, RES_ARGS)).encode())   # the compile, icon and link recipe, the compiler
     for p in hdr + src + _resources(P):
         h.update(os.path.basename(p).encode())
         h.update(source_bytes(p))
@@ -1354,6 +1378,8 @@ def compile_game(P, C, log, progress=None):
         objs.append(ro)
     log("linking")
     os.makedirs(P.game, exist_ok=True)
+    if MAC:
+        place_sdl2_mac(P, log)    # before the files that mark the game built: the game cannot start without it
     tmp = P.exe + ".new"
     run([P.clang] + objs + ["-o", tmp] + link_args(P), log, cwd=P.root, env=env)
     if not os.path.isfile(P.ini):
@@ -1868,7 +1894,7 @@ def prepare(P, C, accept, log, android=False):
     if not disc:
         raise DiscFail("prepare: no disc image given (--disc=FILE)")
     if not WIN and not toolchain_ok(P):
-        install_toolchain(P, log)    # nothing to download on Linux: says which system packages are missing
+        install_toolchain(P, log, downloads=False)    # says which system packages are missing (macOS: SDL2 waits)
     if not (toolchain_ok(P) and project_ok(P)) and not accept:
         print("the build tools and the project are not downloaded yet, and --accept-downloads was not given",
               flush=True)
