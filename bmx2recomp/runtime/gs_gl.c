@@ -163,6 +163,7 @@ static int shown, S = 2;
 static BOOL (WINAPI *swap_interval_fn)(int);
 static int vsync_interval, frames_since_check;
 static double swap_wait_ms;
+static int ff_now;   /* fast-forward (kernel.c), as the present last read it; graphics thread only */
 static u64 n_presents, n_present_gaps, n_present_gaps_late; static double present_gap_max;
 static void choose_vsync(void);
 #ifdef _WIN32
@@ -2421,6 +2422,11 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             free(pix); free(flip);
         }
     }
+    {   /* fast-forward started or ended: choose the swap interval again now, from this one read */
+        extern volatile int g_fast_forward;
+        int ff = __atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE);
+        if (ff != ff_now) { ff_now = ff; vsync_recheck = 1; }
+    }
     if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
     LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
     if (ftimes) ftimes_before_swap((u64)t0.QuadPart);
@@ -2521,7 +2527,9 @@ static int display_on_other_chip(void) {
 static void choose_vsync(void) {
     static int env_off = -1;
     if (env_off < 0) env_off = getenv("NO_VSYNC") != 0;
-    int no_vsync = env_off || !g_cfg.vsync;   /* g_cfg.vsync: the in-game menu may change it */
+    /* ff_now: fast-forward as the present last read it (one read, below); a vsync wait would hold
+       frames to the display rate */
+    int no_vsync = env_off || !g_cfg.vsync || ff_now;   /* g_cfg.vsync: the in-game menu may change it */
     int want = 0, hz = shown ? display_hz() : 0, other = 0;
     if (shown && !g_turbo && !no_vsync && swap_interval_fn &&
         (!(other = display_on_other_chip()) || g_cfg.vsync_two_chip))

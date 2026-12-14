@@ -540,6 +540,7 @@ static int test_next(void);
 /* ---- the pause loop ---------------------------------------------------------------- */
 static void run_menu(void) {
     g_menu_open = 1;
+    { extern volatile int g_fast_forward; __atomic_store_n(&g_fast_forward, 0, __ATOMIC_RELEASE); }   /* paused: vsync back on (kernel.c reads Tab again after) */
     back_request = 0;                       /* a Back pressed while the last menu closed is not for this one */
     pad_rumble_stop();
     sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */

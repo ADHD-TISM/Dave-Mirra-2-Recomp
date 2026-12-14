@@ -2,6 +2,7 @@
  * semaphores, INTC/DMAC handlers, alarms and the vblank clock. */
 #include "rt.h"
 #include "plat.h"
+#include "config.h"
 #include <stdlib.h>
 
 #define EE_HZ        294912000ull
@@ -181,6 +182,30 @@ static void frame_stat(double ms) {
     if (g_log_frames && ms > 17) LOG("frames: frame %llu took %.1f ms\n", (unsigned long long)g_frame, ms);
 }
 
+/* Fast-forward: while Tab is held (the game window focused, the menu closed), frames run up to
+ * FF_SPEED times as fast. gs_gl.c drops the vsync wait meanwhile and spu2.c stays silent (sound
+ * at that speed is noise); the game itself runs as always, only sooner. If bmx2.ini makes Tab a
+ * pad key, there is no fast-forward key. Read once a frame here, on the game thread. */
+#define FF_SPEED 4
+volatile int g_fast_forward;
+volatile u64 g_ff_quiet_until;   /* spu2.c: running dry up to this frame is fast-forward's silence */
+static void ff_poll(void) {
+    static int tab_bound = -1;
+    if (g_turbo) return;
+    if (tab_bound < 0) {
+        tab_bound = 0;
+        for (int k = 0; k < CFG_NKEYS; k++) for (int j = 0; j < 2; j++) if (g_cfg.keys[k][j] == VK_TAB) tab_bound = 1;
+        if (tab_bound) LOG("fast-forward: Tab is a pad key in bmx2.ini, so there is no fast-forward key\n");
+    }
+    extern volatile int g_menu_open; extern int gsgl_has_focus(void);
+    int on = !tab_bound && !g_menu_open && gsgl_has_focus() && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+    if (on) g_ff_quiet_until = g_frame + 60;   /* and one second after: the sound starts again */
+    if (on != __atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE)) {   /* menu.c clears it when the menu opens */
+        __atomic_store_n(&g_fast_forward, on, __ATOMIC_RELEASE);
+        LOG("fast-forward %s at frame %llu\n", on ? "on" : "off", (unsigned long long)g_frame);
+    }
+}
+
 int g_pace_restart;   /* menu.c: the game was paused; the next frame is not timed */
 static void pace(void) {
     static LARGE_INTEGER done; static int have;
@@ -192,6 +217,12 @@ static void pace(void) {
     if (have) frame_stat((double)(now.QuadPart - done.QuadPart) * 1000.0 / perf_freq.QuadPart - (vs && !g_gs_mt ? gsgl_swap_wait_ms() : 0));
     have = 1;
     if (g_turbo) { done = now; return; }
+    ff_poll();
+    {   /* fast-forward just ended: the 1x schedule starts from now, not from the 4x one's debt */
+        static int ff_prev; int ff = g_fast_forward;
+        if (ff_prev && !ff) perf_last = now;
+        ff_prev = ff;
+    }
     static int period;
     if (!period) { period = 1; timeBeginPeriod(1); }   /* else Sleep() rounds to ~15.6 ms and frames run late */
     /* 59.94 Hz like the PS2, or 60.00 with vsync on (gs_gl.c choose_vsync: any
@@ -203,6 +234,7 @@ static void pace(void) {
      * timer keeps the cadence and vsync only lines presentation up with the
      * scan-out. */
     double target = vs ? (double)perf_freq.QuadPart / 60.0 : (double)perf_freq.QuadPart * 1001.0 / 60000.0;
+    if (g_fast_forward) target /= FF_SPEED;
     double el = (double)(now.QuadPart - perf_last.QuadPart);
     DWORD slept = 0;
     if (el < target) {

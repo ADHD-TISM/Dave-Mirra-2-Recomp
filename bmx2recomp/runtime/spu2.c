@@ -319,7 +319,8 @@ void spu2_update(void) {
         if (r > 32767) r = 32767; if (r < -32768) r = -32768;
         u32 fr = (u16)l | ((u32)(u16)r << 16);
         u32 w = wr;
-        if (w - __atomic_load_n(&rd, __ATOMIC_ACQUIRE) < RING) { ring[w & (RING - 1)] = fr; __atomic_store_n(&wr, w + 1, __ATOMIC_RELEASE); }   /* the frame before the count */
+        extern volatile int g_fast_forward;   /* kernel.c: Tab held: silence (sound at 4x is noise, and would fill the ring) */
+        if (!g_fast_forward && w - __atomic_load_n(&rd, __ATOMIC_ACQUIRE) < RING) { ring[w & (RING - 1)] = fr; __atomic_store_n(&wr, w + 1, __ATOMIC_RELEASE); }   /* the frame before the count */
         if (wav) { fwrite(&fr, 4, 1, wav); wav_frames++; }
         mixed++; n_spu_frames++;
     }
@@ -386,6 +387,8 @@ static DWORD WINAPI audio_thread(void *p) {
     for (;;) {
         WaitForSingleObject(wev, 5);
         int pending = 0;
+        extern volatile int g_fast_forward;   /* fast-forward: drop what is left, so it does not play late after it */
+        if (g_fast_forward) rd = __atomic_load_n(&wr, __ATOMIC_ACQUIRE);
         for (int k = 0; k < NWBUF; k++) if (!(hdr[k].dwFlags & WHDR_DONE)) pending++;
         for (int k = 0; k < NWBUF; k++) {
             if (!(hdr[k].dwFlags & WHDR_DONE)) continue;
@@ -396,7 +399,8 @@ static DWORD WINAPI audio_thread(void *p) {
                 memset(wbuf[k], 0, MINF * 4); n = 0;           /* about to run dry: a little silence */
                 hdr[k].dwBufferLength = MINF * 4;
                 extern volatile int g_menu_open;
-                if (g_frame > 120 && !g_menu_open && !wfail) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
+                extern volatile u64 g_ff_quiet_until;   /* fast-forward's silence is not an underrun */
+                if (g_frame > 120 && !g_menu_open && !wfail && g_frame > g_ff_quiet_until) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
             } else {
                 /* With vsync on the game runs at 60.00 Hz instead of 59.94, so it
                  * mixes 48048 frames a second for a 48000 device.
@@ -439,7 +443,8 @@ void spu2_init(void) {
 static int primed;   /* 0: wait until 2 buffers are mixed (start-up, after running dry) */
 static volatile int pull_flush;   /* Android, after a pause: drop the sound mixed before it */
 static void ring_pull(u32 *o, u32 want) {
-    if (__atomic_load_n(&pull_flush, __ATOMIC_ACQUIRE)) {
+    extern volatile int g_fast_forward;   /* fast-forward: drop what is left, as after a pause */
+    if (__atomic_load_n(&pull_flush, __ATOMIC_ACQUIRE) || g_fast_forward) {
         pull_flush = 0; primed = 0;
         __atomic_store_n(&rd, __atomic_load_n(&wr, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
     }
@@ -461,10 +466,11 @@ static void ring_pull(u32 *o, u32 want) {
         memset(o + n, 0, (size_t)(want - n) * 4);
         primed = 0;
         extern volatile int g_menu_open;
+        extern volatile u64 g_ff_quiet_until;   /* fast-forward's silence is not an underrun */
 #ifdef __ANDROID__
-        if (g_frame > 120 && !g_menu_open) n_spu_underruns++;   /* no logging: this is AAudio's real-time callback */
+        if (g_frame > 120 && !g_menu_open && g_frame > g_ff_quiet_until) n_spu_underruns++;   /* no logging: this is AAudio's real-time callback */
 #else
-        if (g_frame > 120 && !g_menu_open) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
+        if (g_frame > 120 && !g_menu_open && g_frame > g_ff_quiet_until) { n_spu_underruns++; if (g_log_sys && n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
 #endif
     }
 }
