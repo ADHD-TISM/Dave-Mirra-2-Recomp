@@ -31,6 +31,7 @@ int gsgl_window_shown(void) { return 0; }
 int gsgl_monitor_count(void) { return 0; }
 const char *gsgl_monitor_name(int i) { (void)i; return ""; }
 int gsgl_clipboard_set(const char *utf8) { (void)utf8; return 0; }
+void gsgl_request_screenshot(void) {}
 int gsgl_is_fullscreen(void) { return 0; }
 void gsgl_set_fullscreen(int on) { (void)on; }
 void gsgl_recheck_vsync(void) {}

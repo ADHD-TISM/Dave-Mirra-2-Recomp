@@ -157,6 +157,8 @@ typedef struct { WORD left, right; } plat_xi_vibration;
 DWORD plat_xinput_get(DWORD idx, plat_xi_state *s);         /* 0 = a pad is there */
 DWORD plat_xinput_set(DWORD idx, plat_xi_vibration *v);    /* 0 = delivered */
 #define PAD_MENU_CHORD 0x10000   /* pad_menu_buttons (pad.c): one pad holds Back and Start, the pause chord */
+#define PAD_SHOT_BIT 0x0800      /* in the XInput-layout buttons: the pad's Share/Capture/mic button (SDL MISC1), a
+                                    bit XInput leaves unused; pad.c takes a screenshot, the PS2 pad never sees it */
 #ifdef _WIN32
 int plat_sdlpad_open(char *why, int n);   /* 1: SDL3.dll loaded, plat_xinput_* read SDL; else why says why not */
 void plat_sdlpad_pump(void);              /* once per vblank: SDL's events (pads connecting and going) */

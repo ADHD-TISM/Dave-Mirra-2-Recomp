@@ -101,6 +101,9 @@ DWORD plat_xinput_get(DWORD idx, plat_xi_state *s) {
         { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0x0100 }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0x0200 },
         { SDL_CONTROLLER_BUTTON_A, 0x1000 }, { SDL_CONTROLLER_BUTTON_B, 0x2000 },
         { SDL_CONTROLLER_BUTTON_X, 0x4000 }, { SDL_CONTROLLER_BUTTON_Y, 0x8000 },
+        /* SDL_CONTROLLER_BUTTON_MISC1 (15, SDL 2.0.14+: Xbox Series Share, PS5 mic, Switch Pro Capture) by its number,
+           so older headers build; an older SDL answers 0 for it. The screenshot button (pad.c), never a PS2 button. */
+        { (SDL_GameControllerButton)15, PAD_SHOT_BIT },
     };
     memset(s, 0, sizeof *s);
     for (unsigned k = 0; k < sizeof map / sizeof map[0]; k++)

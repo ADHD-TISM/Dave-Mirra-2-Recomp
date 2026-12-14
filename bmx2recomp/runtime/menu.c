@@ -490,6 +490,7 @@ static int pad_prev;
 static DWORD repeat_at;
 static int pad_actions(int *out, int max) {
     int b = pad_menu_buttons(), n = 0, now = b & ~pad_prev;
+    { void pad_shot_held(int held); pad_shot_held((b & PAD_SHOT_BIT) != 0); }   /* Share/Capture while paused (pad.c) */
     DWORD t = GetTickCount();
     int dirs = b & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT);
     if (now & dirs) repeat_at = t + 350;

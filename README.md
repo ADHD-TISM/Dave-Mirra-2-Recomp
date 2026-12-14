@@ -130,7 +130,12 @@ Player 1 is on **Keyboard**. **F11** or **Alt+Enter** toggles
 fullscreen. In RecompLauncher's Big Picture mode the game starts fullscreen.
 **F12** saves a screenshot of the window, at its full size and without the
 pause menu, in the `screenshots` folder next to the game (in RecompLauncher:
-`game\screenshots`). F12 does nothing if you bound it to a PS2 button.
+`game\screenshots`). F12 does nothing if you bound it to a PS2 button. On a
+gamepad, the pad's own share or capture button takes one too (Xbox Series:
+Share; DualSense: the microphone button; Switch Pro: Capture). That needs
+SDL3 on Windows (the setup step downloads it) or SDL 2.0.14 or newer on
+Linux; plain Xbox 360 / One pads have no such button. It works on the pads of
+player 1 and player 2.
 
 ## Settings
 

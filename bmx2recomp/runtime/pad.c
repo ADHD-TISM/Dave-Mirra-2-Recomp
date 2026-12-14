@@ -477,9 +477,23 @@ static void write_frame(int port, int slot, const pad_in *in, int plugged) {
     mw32(f + 0x60, len);
 }
 
+/* the pad's own Share / Capture / mic button (SDL MISC1, PAD_SHOT_BIT): a screenshot as F12 takes, once per
+   press; the PS2 pad never sees the button, and XInput alone has none. One state for play (pad_vsync) and
+   the pause menu (menu.c), both reading the players' pads, so a press is neither lost nor taken twice. */
+void pad_shot_held(int held) {
+    static int was;
+    void gsgl_request_screenshot(void);
+    if (held && !was) { gsgl_request_screenshot(); if (g_log_pad) LOG("pad: screenshot button\n"); }
+    was = held;
+}
+
 void pad_vsync(void) {
     static u16 last[2]; static int was[2] = { -1, -1 };
     scan_pads();
+    {   int any = 0;   /* the players' pads, as the pause menu reads them (a pad no player uses takes none) */
+        for (int p = 0; p < 2; p++) { int s = player_slot(p); if (s >= 0 && xs_ok[s] && (xs[s].g.buttons & PAD_SHOT_BIT)) any = 1; }
+        pad_shot_held(any);
+    }
     for (int p = 0; p < 2; p++) {
         pad_in in;
         int plugged = read_host(p, &in);

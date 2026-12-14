@@ -31,7 +31,7 @@ _Static_assert(offsetof(sdl_event, gdevice.which) == 16, "SDL3's SDL_GamepadDevi
 enum { SDL_INIT_GAMEPAD = 0x2000, SDL_GETEVENT = 2,
        SDL_EVENT_GAMEPAD_ADDED = 0x653, SDL_EVENT_GAMEPAD_REMOVED = 0x654 };
 enum { B_SOUTH, B_EAST, B_WEST, B_NORTH, B_BACK, B_GUIDE, B_START, B_LSTICK, B_RSTICK, B_LSHOULDER, B_RSHOULDER,
-       B_DUP, B_DDOWN, B_DLEFT, B_DRIGHT };
+       B_DUP, B_DDOWN, B_DLEFT, B_DRIGHT, B_MISC1 };   /* MISC1: Xbox Series Share, DualSense mic, Switch Pro Capture */
 enum { AX_LX, AX_LY, AX_RX, AX_RY, AX_LT, AX_RT };
 
 /* SDL3 returns C bool (one byte) where SDL2 returned int: the prototypes must say bool */
@@ -135,6 +135,7 @@ DWORD plat_xinput_get(DWORD idx, plat_xi_state *s) {
         { B_START, 0x0010 }, { B_BACK, 0x0020 }, { B_LSTICK, 0x0040 }, { B_RSTICK, 0x0080 },
         { B_LSHOULDER, 0x0100 }, { B_RSHOULDER, 0x0200 },
         { B_SOUTH, 0x1000 }, { B_EAST, 0x2000 }, { B_WEST, 0x4000 }, { B_NORTH, 0x8000 },
+        { B_MISC1, PAD_SHOT_BIT },   /* a bit XInput leaves unused: the screenshot button (pad.c), never a PS2 button */
     };
     memset(s, 0, sizeof *s);
     for (unsigned k = 0; k < sizeof map / sizeof map[0]; k++)
