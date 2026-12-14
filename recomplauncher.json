@@ -159,7 +159,7 @@
     },
     {
       "id": "pad1", "label": "Player 1", "group": "Controls",
-      "help": "Gamepad 1: the first gamepad, and the keyboard too. A is Cross, B Circle, X Square, Y Triangle. Xbox pads; PlayStation, Switch Pro and others through SDL3 (not tested with those yet).",
+      "help": "Gamepad 1: the first gamepad, and the keyboard too. Buttons have their PS2 names: Cross (Xbox A), Circle (B), Square (X), Triangle (Y), Select (Back; Share on DualShock 4, Create on DualSense). Select+Start opens the game's menu. Xbox pads are tested. PlayStation pads (DualShock 4, DualSense) should work but are untested: please report. From Steam: if a pad acts wrong, turn off Steam Input for the game.",
       "choices": [
         { "label": "Gamepad 1", "set": { "pad1": "gamepad1", "gamepad": "1" } },
         { "label": "Keyboard", "set": { "pad1": "keyboard" } }

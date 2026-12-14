@@ -18,8 +18,8 @@ built on your PC from your own disc image, in
 - The intro movies, menus, saving and loading on a memory card.
 - All 8 levels, at 60 fps.
 - Music, sound effects and movie sound.
-- Keyboard and Xbox-style gamepads; PlayStation 4 and 5, Switch Pro and
-  other pads through SDL3 (not tested with those pads yet).
+- Keyboard and Xbox-style gamepads. PlayStation pads (DualShock 4,
+  DualSense) should work but are untested; please report (see Controls).
 - Higher internal resolution (2x to 8x, or matched to the window), windowed or borderless fullscreen.
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
@@ -104,11 +104,21 @@ The keyboard defaults are below. Change them in `bmx2.ini` (see Settings).
 | Start | Enter |
 | Select | Backspace or Right Shift |
 
-A gamepad works as the PS2 pad, with the buttons in the Xbox layout
-(A = Cross, B = Circle, X = Square, Y = Triangle; a PlayStation pad's
-buttons are the PS2's own). On Windows the setup step downloads SDL3 (about
+A gamepad works as the PS2 pad, and this guide and the game's menus use the
+PS2 button names. On an Xbox pad, Cross is A, Circle is B, Square is X,
+Triangle is Y, and Select is Back. On a DualShock 4, Select is Share; on a
+DualSense, Select is Create. **Select+Start** (Xbox: Back+Start; DualShock 4:
+Share+Options; DualSense: Create+Options) or **Esc** opens the game's menu. On Windows the setup step downloads SDL3 (about
 1.2 MB) for PlayStation, Switch Pro and other pads; without it only
-Xbox-style pads work. **Player 1** is the first gamepad and the keyboard
+Xbox-style pads work.
+
+- Xbox pads are tested. PlayStation pads (DualShock 4, DualSense) should work
+  but are untested: please report how yours does with the
+  [controller report form](https://github.com/ADHD-TISM/Dave-Mirra-2-Recomp/issues/new?template=controller-report.yml).
+- If a pad acts wrong when the game is launched from Steam, turn off Steam
+  Input for the game (its Properties > Controller).
+
+**Player 1** is the first gamepad and the keyboard
 (**Gamepad 1**), or the keyboard alone (**Keyboard**). **Player 2**, for
 Multiplayer, is the next gamepad: the second one, or the first one when
 Player 1 is on **Keyboard**. **F11** or **Alt+Enter** toggles

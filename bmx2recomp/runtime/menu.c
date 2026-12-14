@@ -1,4 +1,4 @@
-/* In-game menu: Esc (keyboard) or Back+Start (gamepad) pauses the game and
+/* In-game menu: Esc (keyboard) or Select+Start (gamepad; Back+Start on an Xbox pad) pauses the game and
  * shows settings and Exit over the picture.
  *
  * The menu runs on the EE thread at a vblank (menu_vsync, from kernel.c): the
@@ -168,8 +168,9 @@ void menu_render(u32 *pix) {
             font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
         }
     }
-    font_text(pix, w, h, "Up/Down: choose    Left/Right: change    Enter/A: select    Esc/B: resume", 20, 0,
-              32, h - 56, w - 32, h - 16, 2, C3(150, 155, 165));
+    /* two lines: one line with both key and PS2 button names runs past the panel in DejaVu Sans */
+    font_text(pix, w, h, "Up/Down: choose   Left/Right: change", 18, 0, 32, h - 58, w - 32, h - 37, 2, C3(150, 155, 165));
+    font_text(pix, w, h, "Enter/Cross: select   Esc/Circle: resume", 18, 0, 32, h - 37, w - 32, h - 16, 2, C3(150, 155, 165));
     for (int k = 0; k < w * h; k++) pix[k] = (pix[k] & 0xffffffu) | (232u << 24);   /* the panel slightly see-through */
 }
 #else
@@ -186,7 +187,7 @@ void menu_render(u32 *pix) {
         f_big = CreateFontA(-40, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
         f_norm = CreateFontA(-26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
         f_bold = CreateFontA(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-        f_small = CreateFontA(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
+        f_small = CreateFontA(-18, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
     }
     if (!bits) { memset(pix, 0, (size_t)w * h * 4); return; }
     AcquireSRWLockShared(&lock);
@@ -223,9 +224,9 @@ void menu_render(u32 *pix) {
         }
     }
     SelectObject(mdc, f_small); SetTextColor(mdc, RGB(150, 155, 165));
-    RECT fr = { 32, h - 56, w - 32, h - 16 };
-    DrawTextA(mdc, "Up/Down: choose    Left/Right: change    Enter/A: select    Esc/B: resume", -1, &fr,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT fr1 = { 32, h - 58, w - 32, h - 37 }, fr2 = { 32, h - 37, w - 32, h - 16 };   /* two lines, as menu_render (Linux) */
+    DrawTextA(mdc, "Up/Down: choose   Left/Right: change", -1, &fr1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);   /* Segoe's line is taller than the 21 px box */
+    DrawTextA(mdc, "Enter/Cross: select   Esc/Circle: resume", -1, &fr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
     DeleteObject(bg); DeleteObject(hi);
     GdiFlush();
     /* BGRX -> RGBA with the panel slightly see-through */
