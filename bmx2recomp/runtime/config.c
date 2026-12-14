@@ -11,7 +11,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 
 bmx2_cfg g_cfg = {
     .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
-    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1, .skip_intro = SKIP_INTRO_AFTER_FIRST,
+    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1, .deadzone = -1, .skip_intro = SKIP_INTRO_AFTER_FIRST,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
         [CFG_START] = { VK_RETURN }, [CFG_SELECT] = { VK_BACK, VK_RSHIFT },
@@ -171,6 +171,12 @@ static void set(const char *k, char *v, int line) {
     }
     else if (!_stricmp(k, "intro_seen")) g_cfg.intro_seen = as_bool(v);
     else if (!_stricmp(k, "rumble")) g_cfg.rumble = as_bool(v);
+    else if (!_stricmp(k, "deadzone")) {   /* default | 0..50 (percent of a stick's travel ignored around the centre) */
+        char *end; long d = strtol(v, &end, 10);
+        if (!_stricmp(v, "default") || !_stricmp(v, "auto")) g_cfg.deadzone = -1;
+        else if (end != v && (!*end || (*end == '%' && !end[1])) && d >= 0) g_cfg.deadzone = d > 50 ? 50 : (int)d;   /* "30" or "30%" */
+        else { g_cfg.deadzone = -1; LOG("bmx2.ini line %d: deadzone \"%s\" read as default (default or 0 to 50)\n", line, v); }
+    }
     else if (!_stricmp(k, "pad1")) { g_cfg.pad1 = _stricmp(v, "keyboard") != 0; pad1_given = 1; }
     else if (!_stricmp(k, "pad2")) {
         g_cfg.pad2 = !(!_stricmp(v, "off") || !_stricmp(v, "0"));

@@ -52,7 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 # The project's online home (GitHub "owner/name"). Empty while it is not published:
 # the launcher then uses the bmx2recomp folder next to it and Update says so.
 REPO = "ADHD-TISM/Dave-Mirra-2-Recomp"
-LAUNCHER_VERSION = "19"
+LAUNCHER_VERSION = "20"
 
 GAME_NAME = "Dave Mirra Freestyle BMX 2"
 GAME_SERIAL = "SLUS-20159"
@@ -1457,6 +1457,10 @@ SETTINGS = [
      "Player 1: gamepad1 = the first gamepad (A = cross, B = circle, X = square, Y = triangle) and the keyboard, keyboard = the keyboard alone"),
     ("rumble", "Gameplay", "Gamepad vibration", "bool", B01, "1",
      "1 = the gamepad vibrates when the game asks for it (also needs Vibration: On in the game's Options > Controller)"),
+    ("deadzone", "Gameplay", "Stick deadzone (%)", "choice",
+     ["default", "0", "5", "10", "15", "20", "25", "30", "35", "40"], "default",
+     "How far a stick must move before the game sees it. default = XInput's (24% left, 27% right); "
+     "lower if small moves are lost, higher if a worn stick drifts"),
     ("pad2", "Gameplay", "Player 2", "choice", ["gamepad", "off"], "gamepad",
      "Player 2 (Multiplayer): gamepad = the next gamepad (the first one when player 1 is the keyboard), off"),
     ("skip_intro", "Gameplay", "Skip intro movies", "choice", ["after_first", "0", "1"], "after_first",

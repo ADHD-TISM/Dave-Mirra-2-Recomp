@@ -39,11 +39,16 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_MONITOR,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_VERSION, IT_LOGS, IT_COPYLOG, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_VERSION, IT_LOGS, IT_COPYLOG,
+       IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Monitor",
-    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Version", "Log folder", "Copy log", "Exit game",
+    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Stick deadzone", "Version", "Log folder",
+    "Copy log", "Exit game",
 };
+/* Stick deadzone row: Default (XInput's), then these percents */
+static const int deadzone_steps[] = { -1, 0, 5, 10, 15, 20, 25, 30, 35, 40 };
+#define N_DEADZONE (int)(sizeof deadzone_steps / sizeof deadzone_steps[0])
 static int copylog_state;   /* Copy log row: 0 not used yet, 1 copied, -1 no log file, -2 could not copy */
 int gsgl_clipboard_set(const char *utf8);
 /* Copy log: the end of this run's log, 1 MB at most from a line start, onto the clipboard for a bug
@@ -125,7 +130,7 @@ static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND ||
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
     [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_VOLUME] = "volume", [IT_PAD1] = "pad1",
-    [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2", [IT_MONITOR] = "monitor",
+    [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2", [IT_MONITOR] = "monitor", [IT_DEADZONE] = "deadzone",
 };
 
 static int sel = IT_RESUME, exit_armed, dirty[IT_N];
@@ -161,6 +166,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
+    case IT_DEADZONE: if (g_cfg.deadzone < 0) snprintf(out, n, "%s", "Default (24%)"); else snprintf(out, n, "%d%%", g_cfg.deadzone); break;
     case IT_PAD2: snprintf(out, n, "%s", !g_cfg.pad2 ? "Off" : g_cfg.pad1 ? "Gamepad 2" : "Gamepad 1"); break;
 #ifdef __ANDROID__   /* the app names its own version (Android's app info) unless it passes BMX2_VERSION */
     case IT_VERSION: if (!strcmp(g_version, "development build")) snprintf(out, n, "%s", "See the app's info");
@@ -299,6 +305,7 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "gamepad1" : "keyboard"); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 ? "gamepad" : "off"); break;
     case IT_MONITOR: snprintf(out, n, "%s", g_cfg.monitor[0] ? g_cfg.monitor : "auto"); break;
+    case IT_DEADZONE: if (g_cfg.deadzone < 0) snprintf(out, n, "default"); else snprintf(out, n, "%d", g_cfg.deadzone); break;
     default: snprintf(out, n, "%d", i == IT_WIDE ? g_cfg.widescreen : i == IT_VSYNC ? g_cfg.vsync :
                       g_cfg.rumble); break;
     }
@@ -325,6 +332,11 @@ static void change(int i, int dir) {
                       if (v == g_spu_volume) return; g_spu_volume = v; break; }
     case IT_PAD1: g_cfg.pad1 = !g_cfg.pad1; break;
     case IT_RUMBLE: g_cfg.rumble = !g_cfg.rumble; break;
+    case IT_DEADZONE: {   /* a value from bmx2.ini that is not a step: the next step up or down from it */
+        int k = 0;
+        if (dir > 0) { while (k < N_DEADZONE && deadzone_steps[k] <= g_cfg.deadzone) k++; if (k == N_DEADZONE) k = 0; }
+        else { k = N_DEADZONE - 1; while (k >= 0 && deadzone_steps[k] >= g_cfg.deadzone) k--; if (k < 0) k = N_DEADZONE - 1; }
+        g_cfg.deadzone = deadzone_steps[k]; break; }
     case IT_PAD2: g_cfg.pad2 = !g_cfg.pad2; break;
     case IT_MONITOR: {   /* Auto, Primary, each monitor; text bmx2.ini had that names none of them starts at Auto */
 #ifdef __ANDROID__

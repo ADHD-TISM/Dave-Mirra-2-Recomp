@@ -141,6 +141,11 @@ On Windows and Linux, if a player's gamepad is disconnected while playing (a cab
 wireless pad switched off or out of battery), the game pauses in its menu.
 Connect the pad again and choose **Resume**.
 
+**Stick deadzone** (pause menu, RecompLauncher, or `deadzone` in `bmx2.ini`):
+how far a stick must move before the game sees it. **Default** uses
+XInput's values (24% for the left stick, 27% for the right); 0% to 40% sets
+both. Lower it if small moves are lost; raise it if a worn stick drifts.
+
 **Fast-forward** (Windows and Linux): hold **Tab** to run the game up to 4 times as fast, for
 example through loading screens and intro movies. The sound is off while you
 hold it. There is no fast-forward key if you bound Tab to a PS2 button, and

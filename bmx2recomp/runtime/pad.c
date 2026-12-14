@@ -97,9 +97,14 @@ static DWORD pad_get(DWORD idx, xi_state *x) {
 }
 static u64 retry_at[4]; static int misses[4];
 static u64 last_active[4];   /* the frame (+1) the slot's pad last had a button down or a stick or trigger moved */
+/* stick deadzones (of 32767): XInput's own by default (left 7849, right 8689), else bmx2.ini deadzone
+   percent for both, never under 256 (a resting stick's noise must not override the keyboard's stick keys) */
+static int dz_left(void) { int d = g_cfg.deadzone * 32767 / 100; return g_cfg.deadzone < 0 ? 7849 : d < 256 ? 256 : d; }
+static int dz_right(void) { return g_cfg.deadzone < 0 ? 8689 : dz_left(); }
 static int pad_active(const xi_state *x) {
-    return x->g.buttons || x->g.lt > 30 || x->g.rt > 30 || abs(x->g.lx) > 7849 || abs(x->g.ly) > 7849 ||
-           abs(x->g.rx) > 8689 || abs(x->g.ry) > 8689;
+    int dl = dz_left(), dr = dz_right();   /* the same as the game sees: a drifting stick inside it is idle */
+    return x->g.buttons || x->g.lt > 30 || x->g.rt > 30 || abs(x->g.lx) > dl || abs(x->g.ly) > dl ||
+           abs(x->g.rx) > dr || abs(x->g.ry) > dr;
 }
 /* menu.c, when the menu closes: the game's frames did not advance while it was open, so a slot that
    went empty before it would wait out its retry delay after Resume; read every slot again now */
@@ -458,11 +463,13 @@ static void gamepad_in(pad_in *p, const xi_state *xp) {
         for (unsigned k = 0; k < sizeof map / sizeof map[0]; k++) if (w & map[k].xb) p->buttons |= map[k].bit;
         if (x.g.lt > 30) p->buttons |= B_L2;
         if (x.g.rt > 30) p->buttons |= B_R2;
-        /* dead zone so a resting stick does not override the keyboard */
-        if (abs(x.g.lx) > 7849) p->lx = axis(x.g.lx, 0);
-        if (abs(x.g.ly) > 7849) p->ly = axis(x.g.ly, 1);
-        if (abs(x.g.rx) > 8689) p->rx = axis(x.g.rx, 0);
-        if (abs(x.g.ry) > 8689) p->ry = axis(x.g.ry, 1);
+        /* dead zone so a resting stick does not override the keyboard: XInput's own values by default
+           (left 7849, right 8689 of 32767), else bmx2.ini deadzone percent for both sticks */
+        int dl = dz_left(), dr = dz_right();
+        if (abs(x.g.lx) > dl) p->lx = axis(x.g.lx, 0);
+        if (abs(x.g.ly) > dl) p->ly = axis(x.g.ly, 1);
+        if (abs(x.g.rx) > dr) p->rx = axis(x.g.rx, 0);
+        if (abs(x.g.ry) > dr) p->ry = axis(x.g.ry, 1);
     }
 }
 
