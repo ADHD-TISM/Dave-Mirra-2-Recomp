@@ -174,7 +174,10 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "deadzone")) {   /* default | 0..50 (percent of a stick's travel ignored around the centre) */
         char *end; long d = strtol(v, &end, 10);
         if (!_stricmp(v, "default") || !_stricmp(v, "auto")) g_cfg.deadzone = -1;
-        else if (end != v && (!*end || (*end == '%' && !end[1])) && d >= 0) g_cfg.deadzone = d > 50 ? 50 : (int)d;   /* "30" or "30%" */
+        else if (end != v && (!*end || (*end == '%' && !end[1])) && d >= 0) {   /* "30" or "30%" */
+            g_cfg.deadzone = d > 50 ? 50 : (int)d;
+            if (d > 50) LOG("bmx2.ini line %d: deadzone \"%s\" read as 50 (the highest)\n", line, v);
+        }
         else { g_cfg.deadzone = -1; LOG("bmx2.ini line %d: deadzone \"%s\" read as default (default or 0 to 50)\n", line, v); }
     }
     else if (!_stricmp(k, "pad1")) { g_cfg.pad1 = _stricmp(v, "keyboard") != 0; pad1_given = 1; }
