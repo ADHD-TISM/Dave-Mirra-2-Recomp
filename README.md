@@ -252,10 +252,12 @@ licence files or licence headers for LZMA, miniz, Zstandard and dr_flac),
 or MIT, at your choice) and `bmx2recomp/third_party/rl_achievements` (Recomp
 Achievements: the Recomp Achievements License 1.0 in its LICENSE file, free
 for games, launchers need its author's written permission; it includes
-rcheevos and cJSON, MIT).
+rcheevos and cJSON, MIT; rcheevos's `md5.c` is under a zlib-style licence,
+Copyright Aladdin Enterprises).
 On Windows the setup step downloads the official SDL3 release (SDL3.dll,
 zlib licence, with its LICENSE.txt in `tools\sdl3`) for gamepads; it is
 not part of this repository.
+The game's pause menu has a **Licences** page with the same list.
 None of these licences grant rights to Dave Mirra Freestyle BMX 2 or its data,
 which belong to their owners.
 This project is not affiliated with or endorsed by them.

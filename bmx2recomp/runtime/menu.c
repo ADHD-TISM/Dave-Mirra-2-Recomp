@@ -39,13 +39,75 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_MONITOR,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_VERSION, IT_LOGS, IT_COPYLOG,
-       IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_VERSION, IT_LICENCES,
+       IT_LOGS, IT_COPYLOG, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Monitor",
-    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Stick deadzone", "Version", "Log folder",
-    "Copy log", "Exit game",
+    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Stick deadzone", "Version", "Licences",
+    "Log folder", "Copy log", "Exit game",
 };
+/* the Licences page (the Licences row): what this program is built from, and under which licences.
+   The full texts are in the source's third_party folder and THIRD_PARTY_NOTICES.txt. */
+static const char *const lic_text[] = {
+    /* at most 52 characters a line: DejaVu Sans (Linux) is wider than Segoe UI */
+    "Dave Mirra Freestyle BMX 2 recomp",
+    "  MIT License. Copyright (c) 2026 ADHD-TISM.",
+    "  The game itself (its code, pictures and sound)",
+    "  comes from your own disc and stays its owners'",
+    "  property. This project is not affiliated with or",
+    "  endorsed by them.",
+    "",
+    "Built in from others:",
+    "libchdr (CHD disc images): BSD 3-Clause License,",
+    "  Copyright Romain Tisserand. With it:",
+    "  LZMA SDK: public domain",
+    "  Zstandard: BSD License,",
+    "    Copyright (c) Meta Platforms, Inc.",
+    "  miniz: MIT License, Copyright Rich Geldreich,",
+    "    Tenacious Software, RAD Game Tools and",
+    "    Valve Software",
+    "  dr_flac: public domain or MIT No Attribution,",
+    "    David Reid",
+    "rl_achievements: Recomp Achievements License 1.0,",
+    "  Copyright (c) 2026 Ripalda. With it:",
+    "  rcheevos: MIT License,",
+    "    Copyright (c) 2018 RetroAchievements.org;",
+    "    its md5.c: zlib-style licence,",
+    "    Copyright (C) 1999-2002 Aladdin Enterprises",
+    "  cJSON: MIT License, Copyright (c) 2009-2017",
+    "    Dave Gamble and cJSON contributors",
+#ifdef _WIN32
+    "",
+    "Used with (not built in):",
+    "SDL3 (gamepads; the setup step downloads it):",
+    "  zlib License, Copyright Sam Lantinga",
+    "",
+    "Full licence texts: the third_party folder of",
+    "the game's source (RecompLauncher:",
+    "recompdata\\bmx2recomp\\third_party; SDL3's:",
+    "recompdata\\tools\\sdl3), and THIRD_PARTY_NOTICES.txt",
+    "next to Dave Mirra Freestyle BMX 2.exe, which also",
+    "lists the parts of that program.",
+#elif defined(__ANDROID__)
+    "stb_truetype (menu text): public domain",
+    "  or MIT License, Sean Barrett",
+    "",
+    "Full licence texts: the app's Licences button.",
+#else
+    "stb_truetype (menu text): public domain",
+    "  or MIT License, Sean Barrett",
+    "",
+    "Used with (not built in):",
+    "SDL2 (window, sound, gamepads; your system's):",
+    "  zlib License, Copyright Sam Lantinga",
+    "",
+    "Full licence texts: the third_party folder of",
+    "the game's source (bmx2recomp/third_party).",
+#endif
+};
+#define N_LIC (int)(sizeof lic_text / sizeof lic_text[0])
+#define LIC_LINE 30                       /* the page's line height (px) */
+static int page_top = -1;                 /* the Licences page: its first line shown; -1 = the settings rows */
 /* Stick deadzone row: Default (XInput's), then these percents */
 static const int deadzone_steps[] = { -1, 0, 5, 10, 15, 20, 25, 30, 35, 40 };
 #define N_DEADZONE (int)(sizeof deadzone_steps / sizeof deadzone_steps[0])
@@ -167,6 +229,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
     case IT_DEADZONE: if (g_cfg.deadzone < 0) snprintf(out, n, "%s", "Default (24%)"); else snprintf(out, n, "%d%%", g_cfg.deadzone); break;
+    case IT_LICENCES: snprintf(out, n, "%s", "View"); break;
     case IT_PAD2: snprintf(out, n, "%s", !g_cfg.pad2 ? "Off" : g_cfg.pad1 ? "Gamepad 2" : "Gamepad 1"); break;
 #ifdef __ANDROID__   /* the app names its own version (Android's app info) unless it passes BMX2_VERSION */
     case IT_VERSION: if (!strcmp(g_version, "development build")) snprintf(out, n, "%s", "See the app's info");
@@ -367,13 +430,14 @@ static int menu_h(void) { return 96 + IT_N * ROW + 64; }
 void menu_size(int *w, int *h) { *w = MW; *h = menu_h(); }
 
 /* rows / values copied under the lock: the renderer may run on the GS stage */
-static struct { int sel; char val[IT_N][48]; char lab[IT_N][32]; } snap;
+static struct { int sel, page; char val[IT_N][48]; char lab[IT_N][32]; } snap;   /* page: page_top */
+static int lic_rows(void) { return IT_N * ROW / LIC_LINE; }   /* the page's lines on screen */
 static void snapshot(void) {
     char val[IT_N][48] = { { 0 } }, lab[IT_N][32] = { { 0 } };   /* zeroed past each string: compared whole below */
     for (int i = 0; i < IT_N; i++) { value_text(i, val[i], sizeof val[i]); snprintf(lab[i], sizeof lab[i], "%s", row_label(i)); }
     AcquireSRWLockExclusive(&lock);
-    int same = snap.sel == sel && !memcmp(snap.val, val, sizeof val) && !memcmp(snap.lab, lab, sizeof lab);
-    snap.sel = sel; memcpy(snap.val, val, sizeof val); memcpy(snap.lab, lab, sizeof lab);
+    int same = snap.sel == sel && snap.page == page_top && !memcmp(snap.val, val, sizeof val) && !memcmp(snap.lab, lab, sizeof lab);
+    snap.sel = sel; snap.page = page_top; memcpy(snap.val, val, sizeof val); memcpy(snap.lab, lab, sizeof lab);
     ReleaseSRWLockExclusive(&lock);
     if (!same) touched();   /* the presenting thread draws and uploads it again */
 }
@@ -389,10 +453,20 @@ void menu_render(u32 *pix) {
     int w = MW, h = menu_h();
     font_init();
     AcquireSRWLockShared(&lock);
-    int s = snap.sel; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
+    int s = snap.sel, page = snap.page; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
     ReleaseSRWLockShared(&lock);
     font_fill(pix, w, h, 0, 0, w, h, C3(18, 20, 26));
-    font_text(pix, w, h, "Paused", 40, 1, 32, 24, w - 32, 80, 0, C3(255, 255, 255));
+    font_text(pix, w, h, page >= 0 ? "Licences" : "Paused", 40, 1, 32, 24, w - 32, 80, 0, C3(255, 255, 255));
+    if (page >= 0) {   /* the Licences page */
+        for (int k = 0; k < lic_rows() && page + k < N_LIC; k++) {
+            int y = 96 + k * LIC_LINE;
+            font_text(pix, w, h, lic_text[page + k], 20, 0, 32, y, w - 32, y + LIC_LINE, 0, C3(225, 225, 225));
+        }
+        font_text(pix, w, h, page + lic_rows() < N_LIC ? "Up/Down: scroll (more below)" : N_LIC > lic_rows() ? "Up/Down: scroll" : "", 18, 0, 32, h - 58, w - 32, h - 37, 2, C3(150, 155, 165));
+        font_text(pix, w, h, "Enter/Cross or Esc/Circle: back", 18, 0, 32, h - 37, w - 32, h - 16, 2, C3(150, 155, 165));
+        for (int q = 0; q < w * h; q++) pix[q] = (pix[q] & 0xffffffu) | (232u << 24);
+        return;
+    }
     for (int i = 0; i < IT_N; i++) {
         int y = 96 + i * ROW;
         if (is_header(i)) { font_text(pix, w, h, label[i], 22, 1, 32, y + 10, w - 32, y + ROW, 0, C3(120, 170, 235)); continue; }
@@ -400,7 +474,7 @@ void menu_render(u32 *pix) {
         font_text(pix, w, h, lab[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
         }
     }
@@ -411,7 +485,7 @@ void menu_render(u32 *pix) {
 }
 #else
 void menu_render(u32 *pix) {
-    static HDC mdc; static HBITMAP bmp; static u32 *bits; static HFONT f_big, f_norm, f_bold, f_small;
+    static HDC mdc; static HBITMAP bmp; static u32 *bits; static HFONT f_big, f_norm, f_bold, f_small, f_page;
     int w = MW, h = menu_h();
     if (!mdc) {
         mdc = CreateCompatibleDC(NULL);
@@ -424,10 +498,11 @@ void menu_render(u32 *pix) {
         f_norm = CreateFontA(-26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
         f_bold = CreateFontA(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
         f_small = CreateFontA(-18, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
+        f_page = CreateFontA(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
     }
     if (!bits) { memset(pix, 0, (size_t)w * h * 4); return; }
     AcquireSRWLockShared(&lock);
-    int s = snap.sel; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
+    int s = snap.sel, page = snap.page; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
     ReleaseSRWLockShared(&lock);
 
     RECT all = { 0, 0, w, h };
@@ -436,7 +511,18 @@ void menu_render(u32 *pix) {
     SetBkMode(mdc, TRANSPARENT);
     SelectObject(mdc, f_big); SetTextColor(mdc, RGB(255, 255, 255));
     RECT t = { 32, 24, w - 32, 80 };
-    DrawTextA(mdc, "Paused", -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextA(mdc, page >= 0 ? "Licences" : "Paused", -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (page >= 0) {   /* the Licences page */
+        SelectObject(mdc, f_page); SetTextColor(mdc, RGB(225, 225, 225));
+        for (int k = 0; k < lic_rows() && page + k < N_LIC; k++) {
+            RECT lr = { 32, 96 + k * LIC_LINE, w - 32, 96 + (k + 1) * LIC_LINE };
+            DrawTextA(mdc, lic_text[page + k], -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        SelectObject(mdc, f_small); SetTextColor(mdc, RGB(150, 155, 165));
+        RECT fr1 = { 32, h - 58, w - 32, h - 37 }, fr2 = { 32, h - 37, w - 32, h - 16 };
+        DrawTextA(mdc, page + lic_rows() < N_LIC ? "Up/Down: scroll (more below)" : N_LIC > lic_rows() ? "Up/Down: scroll" : "", -1, &fr1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+        DrawTextA(mdc, "Enter/Cross or Esc/Circle: back", -1, &fr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    } else
     for (int i = 0; i < IT_N; i++) {
         int y = 96 + i * ROW;
         RECT r = { 20, y, w - 20, y + ROW - 4 };
@@ -455,14 +541,16 @@ void menu_render(u32 *pix) {
         RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             DrawTextA(mdc, v, -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }
-    SelectObject(mdc, f_small); SetTextColor(mdc, RGB(150, 155, 165));
-    RECT fr1 = { 32, h - 58, w - 32, h - 37 }, fr2 = { 32, h - 37, w - 32, h - 16 };   /* two lines, as menu_render (Linux) */
-    DrawTextA(mdc, "Up/Down: choose   Left/Right: change", -1, &fr1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);   /* Segoe's line is taller than the 21 px box */
-    DrawTextA(mdc, "Enter/Cross: select   Esc/Circle: resume", -1, &fr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    if (page < 0) {   /* the settings' footer (the page drew its own) */
+        SelectObject(mdc, f_small); SetTextColor(mdc, RGB(150, 155, 165));
+        RECT fr1 = { 32, h - 58, w - 32, h - 37 }, fr2 = { 32, h - 37, w - 32, h - 16 };   /* two lines, as menu_render (Linux) */
+        DrawTextA(mdc, "Up/Down: choose   Left/Right: change", -1, &fr1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);   /* Segoe's line is taller than the 21 px box */
+        DrawTextA(mdc, "Enter/Cross: select   Esc/Circle: resume", -1, &fr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    }
     DeleteObject(bg); DeleteObject(hi);
     GdiFlush();
     /* BGRX -> RGBA with the panel slightly see-through */
@@ -561,7 +649,7 @@ static void run_menu(void) {
     { extern volatile int g_fast_forward; __atomic_store_n(&g_fast_forward, 0, __ATOMIC_RELEASE); }   /* paused: vsync back on (kernel.c reads Tab again after) */
     back_request = 0;                       /* a Back pressed while the last menu closed is not for this one */
     pad_rumble_stop();
-    sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */
+    sel = IT_RESUME; exit_armed = 0; nkeys = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
     logs_state = 0; copylog_state = 0;            /* a Log folder / Copy log result shows in the menu it was asked in */
     if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
@@ -586,6 +674,13 @@ static void run_menu(void) {
         if (back_request && n < 24) { back_request = 0; act[n++] = A_BACK; }
         if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 24) act[n++] = t; }
         for (int k = 0; k < n && !done; k++) {
+            if (page_top >= 0) {   /* the Licences page: Up/Down scroll, OK / Back / Left return to the rows */
+                int last = N_LIC - lic_rows(); if (last < 0) last = 0;
+                if (act[k] == A_UP && page_top > 0) page_top--;
+                else if (act[k] == A_DOWN && page_top < last) page_top++;
+                else if (act[k] == A_OK || act[k] == A_BACK || act[k] == A_LEFT) page_top = -1;
+                continue;
+            }
             switch (act[k]) {
             case A_UP: move(-1); break;
             case A_DOWN: move(1); break;
@@ -601,6 +696,8 @@ static void run_menu(void) {
                     logs_state = open_log_folder();
                     LOG("menu: log folder %s\n", logs_state > 0 ? "opened" : logs_state == -2 ? "busy (4 openers running)" : "could not be opened");
 #endif
+                } else if (sel == IT_LICENCES) {
+                    page_top = 0;
                 } else if (sel == IT_COPYLOG) {
 #ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
                     copylog_state = copy_log();
