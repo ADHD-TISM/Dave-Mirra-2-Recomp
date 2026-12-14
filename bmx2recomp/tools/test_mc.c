@@ -1,7 +1,7 @@
 /* Tests runtime/mc.c: rewrites (mode 0x400), file times as mcman sets them, Flush/Close errors and the
  * second-writer refusal. Exit 0 = all passed. Run it from an EMPTY folder, never the game folder: it makes
  * its own memcard folder there, and refuses to start if one exists.
- *   clang -Iruntime tools/test_mc.c runtime/mc.c -o test_mc.exe
+ *   clang -Iruntime tools/test_mc.c runtime/mc.c runtime/logpriv.c -o test_mc.exe
  * The game never calls SetFileInfo or Flush and never opens with 0x400 (NOTES.md), so only this test runs them. */
 #include <stdio.h>
 #include <stdlib.h>

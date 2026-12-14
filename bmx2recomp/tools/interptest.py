@@ -197,7 +197,7 @@ with tempfile.TemporaryDirectory() as T:
     h = HARNESS.replace('@INC@', '#include "ee.h"' if PS2 else '#include "psx.h"').replace('@BODY@', PS2_BODY if PS2 else PS1_BODY)
     open(j('h.c'), 'w').write(h.replace('@SEED@', str(seed)).replace('@STARTS@', ','.join(f'0x{a:08x}u' for a in starts)))
     gen = [j('gen', n) for n in os.listdir(j('gen')) if n.endswith('.c')]
-    rt = [os.path.join(RT, n) for n in (('interp.c', 'mmi.c', 'vu0.c') if PS2 else ('interp.c',))]
+    rt = [os.path.join(RT, n) for n in (('interp.c', 'mmi.c', 'vu0.c', 'logpriv.c') if PS2 else ('interp.c',))]
     cc = os.environ.get('CC', 'clang')
     subprocess.run([cc, '-O1', '-w', '-fno-strict-aliasing', '-fwrapv', '-I', RT, '-I', j('gen'), j('h.c')] + rt + gen + ['-o', j('t.exe'), '-lm'], check=True)
     print(f'{"PS2" if PS2 else "PS1"}, seed {seed}:', end=' ', flush=True)

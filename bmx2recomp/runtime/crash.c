@@ -173,6 +173,7 @@ void crash_install(int show_window) {
 #include <sys/stat.h>
 
 static char crash_dir[512];   /* full path of crashes/, found at start-up */
+static char crash_dir_log[2112];   /* the same for the log: $HOME instead of the home folder (logpriv.c) */
 static char alt_stack[64 * 1024];
 
 /* async-signal-safe writers (no printf); *bad is set when a write comes up short (a full disk) */
@@ -217,7 +218,11 @@ static void crash_signal(int sig, siginfo_t *si, void *uc) {
         wr(o, pass ? "crash: " : "Dave Mirra Freestyle BMX 2 crash report (made on this PC; nothing was sent)\n", &bad);
         wr(o, "version: ", &bad); wr(o, g_version, &bad); wr(o, "\nsignal: ", &bad); wr_dec(o, (unsigned)sig, &bad);
         if (sig != SIGABRT) { wr(o, " at address ", &bad); wr_hex(o, (unsigned long long)(uintptr_t)(si ? si->si_addr : 0), &bad); }   /* abort: no fault address */
-        wr(o, "\nframe: ", &bad); wr_dec(o, g_frame, &bad); wr(o, "\nreport: ", &bad); wr(o, fd >= 0 ? path : "(could not be written)", &bad); wr(o, "\n", &bad);
+        wr(o, "\nframe: ", &bad); wr_dec(o, g_frame, &bad); wr(o, "\nreport: ", &bad);
+        if (fd < 0) wr(o, "(could not be written)", &bad);
+        else if (pass) { wr(o, crash_dir_log, &bad); wr(o, path + strlen(crash_dir), &bad); }   /* the log: no user folder */
+        else wr(o, path, &bad);
+        wr(o, "\n", &bad);
         if (!pass && bad) { close(fd); unlink(path); fd = -1; }
     }
     if (fd >= 0) {
@@ -237,6 +242,7 @@ void crash_install(int show_window) {
         else if (getcwd(full, sizeof full) && strlen(full) + 9 < sizeof crash_dir) { size_t fl = strlen(full); memcpy(crash_dir, full, fl); memcpy(crash_dir + fl, "/crashes", 9); }
         else snprintf(crash_dir, sizeof crash_dir, "crashes");
     }
+    log_redact(crash_dir, crash_dir_log, sizeof crash_dir_log);   /* main ran log_private_init first */
     {   /* the newest 10 reports stay (bmx2_<unix time>[_k].txt sorts by time) */
         static char names[256][64]; int n = 0;
         DIR *d = opendir(crash_dir);

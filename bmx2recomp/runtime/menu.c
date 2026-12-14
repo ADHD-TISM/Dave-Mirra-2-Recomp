@@ -93,9 +93,15 @@ static int copy_log(void) {
             else while (*s && ((unsigned char)*s & 0xc0) == 0x80) s++;   /* one long line: not mid-character */
         }
     }
-    ok = gsgl_clipboard_set(s);
-    LOG("menu: log %s (%u bytes)\n", ok ? "copied to the clipboard" : "could not be copied", (unsigned)strlen(s));
+    /* the profile folder out (logpriv.c), also in lines written before this version or by others */
+    size_t ccap = strlen(s) * 4 + 64;   /* the tag may be longer than a short folder name */
+    char *clean = malloc(ccap);
+    if (!clean) { free(buf); return -2; }
+    log_redact(s, clean, ccap);
     free(buf);
+    ok = gsgl_clipboard_set(clean);
+    LOG("menu: log %s (%u bytes)\n", ok ? "copied to the clipboard" : "could not be copied", (unsigned)strlen(clean));
+    free(clean);
     return ok ? 1 : -2;
 }
 #endif

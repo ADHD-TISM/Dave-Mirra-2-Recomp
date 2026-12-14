@@ -6,7 +6,17 @@
 extern int g_log_sys, g_log_io, g_turbo;
 extern u64 g_frame;
 
+/* logpriv.c: every log line, with the user's profile folder written as %USERPROFILE% / $HOME */
+void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void log_private_init(void);
+size_t log_redact(const char *in, char *out, size_t cap);
+#ifdef BMX2_GAME_SO
+/* the Android game library (vu.c): plain stderr, so a pack still loads in an app built before
+   rt_log existed (same BMX2_GAME_ABI); Android does no replacement anyway */
 #define LOG(...) do { fprintf(stderr, __VA_ARGS__); } while (0)
+#else
+#define LOG(...) rt_log(__VA_ARGS__)
+#endif
 
 /* hw.c */
 void hw_init(void);

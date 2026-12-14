@@ -179,8 +179,9 @@ after every session. Without it, back the folder up yourself.
   removed when the game next starts.
 - **Reporting a problem:** in the game, press Esc and choose **Copy log**: the
   game's log (the end of `game\bmx2.log`, 1 MB at most) goes to the clipboard,
-  ready to paste into an issue. It contains your folder paths, which can
-  include your user name; remove them if you want. **Log folder** opens the
+  ready to paste into an issue. The log writes your user folder as
+  `%USERPROFILE%` (Linux: `$HOME`), so your user name is not in it; other
+  folder paths are. **Log folder** opens the
   folder with the logs of the last 10 runs. For a problem with saving,
   gamepads or smoothness, set **Log detail** to **Verbose** in RecompLauncher
   (`log_level = verbose` in `bmx2.ini`), play until it happens, then copy the

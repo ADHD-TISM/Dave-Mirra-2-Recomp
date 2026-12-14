@@ -65,7 +65,8 @@ int plat_vk_from_scancode(int sc) {
 /* ---- message box ---------------------------------------------------------------- */
 int MessageBoxA(void *wnd, const char *text, const char *caption, unsigned type) {
     (void)wnd;
-    fprintf(stderr, "%s: %s\n", caption, text);
+    void rt_log(const char *fmt, ...);
+    rt_log("%s: %s\n", caption, text);   /* through the log's user-folder replacement (logpriv.c) */
     SDL_ShowSimpleMessageBox(type & MB_ICONERROR ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_INFORMATION, caption, text, NULL);
     return 1;
 }

@@ -288,6 +288,7 @@ int main(int argc, char **argv) {
 #endif
 
 int main(int argc, char **argv) {
+    log_private_init();   /* logpriv.c: from the first line on, the log names no user folder */
     const char *disc = ".";
     int gs_scale = 2, scale_given = 0;
     int log_level_cli = -1;   /* --log-level normal|verbose: wins over bmx2.ini log_level */
