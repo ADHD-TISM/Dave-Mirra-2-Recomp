@@ -165,11 +165,14 @@ static u64 fr_n, fr_17, fr_25, fr_50; static double fr_worst[8]; static u64 fr_w
 #define FR_BINS 1001
 static u32 fr_hist[FR_BINS];
 static double frame_pct(double p) {   /* the time p of the frames are at or under, in ms (to 0.1) */
-    u64 n = 0;   /* counted from the bins themselves: an exit from another thread mid-frame cannot make them disagree */
-    for (int b = 0; b < FR_BINS; b++) n += fr_hist[b];
+    /* one copy, then both passes over it: an exit from another thread while the game thread still
+       counts a frame cannot make the total and the scan disagree */
+    static u32 h[FR_BINS];
+    u64 n = 0;
+    for (int b = 0; b < FR_BINS; b++) { h[b] = *(volatile u32 *)&fr_hist[b]; n += h[b]; }
     u64 want = (u64)(p * (double)n + 0.999999), seen = 0;
     if (!want) want = 1;
-    for (int b = 0; b < FR_BINS; b++) { seen += fr_hist[b]; if (seen >= want) return (b + 1) / 10.0; }
+    for (int b = 0; b < FR_BINS; b++) { seen += h[b]; if (seen >= want) return (b + 1) / 10.0; }
     return FR_BINS / 10.0;
 }
 static void frame_report(void) {
@@ -177,9 +180,9 @@ static void frame_report(void) {
     LOG("frames: %llu timed, %llu over 17 ms, %llu over 25 ms, %llu over 50 ms; worst:", (unsigned long long)fr_n,
         (unsigned long long)fr_17, (unsigned long long)fr_25, (unsigned long long)fr_50);
     for (int k = 0; k < 8 && fr_worst[k] > 0; k++) LOG(" %.1f@%llu", fr_worst[k], (unsigned long long)fr_worst_at[k]);
-    {   /* the 99th percentile: 1 frame in 100 took longer (">100" when that is past the histogram) */
+    {   /* the 99th percentile: 1 frame in 100 took longer (the last bin holds 100 ms and slower) */
         double p99 = frame_pct(0.99);
-        if (p99 > (FR_BINS - 1) / 10.0) LOG("; 99th percentile over 100 ms"); else LOG("; 99th percentile %.1f ms", p99);
+        if (p99 > (FR_BINS - 1) / 10.0) LOG("; 99th percentile 100 ms or more"); else LOG("; 99th percentile %.1f ms", p99);
     }
     extern int gsgl_presents_over_1s(void);   /* gs_gl.c's present watchdog (Windows); -1 where there is none */
     int stuck = gsgl_presents_over_1s();
