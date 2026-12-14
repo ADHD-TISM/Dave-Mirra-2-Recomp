@@ -1,4 +1,4 @@
-/* Linux: text for the in-game menu (menu.c draws it with GDI on Windows).
+/* Linux and macOS: text for the in-game menu (menu.c draws it with GDI on Windows).
  * stb_truetype (third_party, public domain / MIT) rasterises a TrueType font
  * of the system: DejaVu Sans, Liberation Sans or Noto Sans from the usual
  * folders, else whatever `fc-match sans` names. No font: rectangles only. */
@@ -45,12 +45,14 @@ int font_init(void) {
     static int done;
     if (done++) return f_reg.ok;
     static const char *const reg[] = {
+        "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf",   /* macOS */
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/system/fonts/DroidSans.ttf", "/system/fonts/Roboto-Regular.ttf", NULL };   /* Android */
     static const char *const bold[] = {
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/Library/Fonts/Arial Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",

@@ -7,7 +7,11 @@ cd "$(dirname "$0")/.."
 OUT=${1:-build}/port_check
 mkdir -p "$OUT"
 CC=${CC:-cc}
-SDL_CFLAGS=$(sdl2-config --cflags); SDL_LIBS=$(sdl2-config --libs)
+if [ -n "$SDL2_FW" ]; then   # macOS: the SDL2.framework the setup step installs (tools/sdl2), as players build
+  SDL_CFLAGS="-I$SDL2_FW/SDL2.framework/Headers"; SDL_LIBS="-F$SDL2_FW -framework SDL2 -Wl,-rpath,$SDL2_FW"
+else
+  SDL_CFLAGS=$(sdl2-config --cflags); SDL_LIBS=$(sdl2-config --libs)
+fi
 # -ffp-contract=off: no fused multiply-add (arm64 would use it, and results would differ from x86-64)
 CFLAGS="-O2 -g -fno-strict-aliasing -fwrapv -ffp-contract=off -fsigned-char -Wall -Wno-unused-but-set-variable -Wno-unused-function -Wno-misleading-indentation -Iruntime $SDL_CFLAGS"
 RLA=third_party/rl_achievements

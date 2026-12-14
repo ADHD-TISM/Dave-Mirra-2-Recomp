@@ -1,4 +1,5 @@
-# The Mac port's first check: our own source compiles for Apple Silicon, and tools/port_check.c passes there.
+# The Mac port's check: our own source compiles for Apple Silicon, tools/port_check.c passes there, and the setup
+# program's Mac parts work (its tests, and SDL2.framework installed the way a player's setup does it).
 # No game code or game data is in this repository, and none is used here.
 name: Mac check
 on:
@@ -9,7 +10,7 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
@@ -17,11 +18,16 @@ jobs:
           persist-credentials: false
       - name: System
         run: |
-          sw_vers; uname -m; cc --version; sysctl -n machdep.cpu.brand_string
-          brew install sdl2
-          sdl2-config --version; brew list --versions sdl2 sdl2-compat sdl3 || true
-      - name: Build and run
-        run: sh bmx2recomp/tools/port_check.sh
+          sw_vers; uname -m; cc --version; python3 --version; xcode-select -p
+          sysctl -n machdep.cpu.brand_string
+      - name: Setup program tests
+        run: python3 -I launcher/test_launcher.py
+      - name: SDL2 as the setup step installs it
+        run: |
+          python3 -I -c 'import os, sys; sys.path.insert(0, "launcher"); import bmx2launcher as b; P = b.Paths(sys.argv[1]); os.makedirs(P.dl); b.install_sdl2_mac(P, print); sys.exit(not b.sdl2_mac_current(P))' "$RUNNER_TEMP/root"
+          codesign -v --strict "$RUNNER_TEMP/root/tools/sdl2/SDL2.framework" && echo "SDL2.framework signature intact"
+      - name: Build and run the checks
+        run: SDL2_FW="$RUNNER_TEMP/root/tools/sdl2" sh bmx2recomp/tools/port_check.sh
       - name: Program file
         if: always()
         run: |

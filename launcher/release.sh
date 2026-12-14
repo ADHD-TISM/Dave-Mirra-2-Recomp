@@ -2,7 +2,7 @@
 # Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX 2.exe" and its
 # _internal folder (the program needs both), chdread.exe (reads CHD images; beside the program, not packed inside
 # it), recomplauncher.json (RecompLauncher installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code
-# in them) at the top, and DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
+# in them) at the top, DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz and -macOS-arm64.zip (see the end).
 # For Windows, build PyInstaller's bootloader from source first (launcher/build_bootloader.sh) and pass
 # PYI_SRC=<its source tree>: virus scanners flag the prebuilt one less often then.
 # Attach both to the GitHub release.
@@ -74,3 +74,27 @@ with tarfile.open(out + ".tmp", "w:gz") as t:
 os.replace(out + ".tmp", out)
 ' "$TGZ" "$V" "$HERE/linux_program.sh" "$HERE/bmx2launcher.py" "$HERE/../recomplauncher.json"
 echo "packed $TGZ"
+# macOS (Apple Silicon): DaveMirraFreestyleBMX2-<version>-macOS-arm64.zip with the same four files (RecompLauncher
+# takes a zip on a Mac, and a "#!" program outside an .app). Being tested: built on the player's Mac with Apple's
+# command line tools; SDL2.framework is downloaded by the setup step.
+MZIP="$OUT/DaveMirraFreestyleBMX2-$V-macOS-arm64.zip"
+${PYTHON:-python} -c '
+import os, sys, time, zipfile
+out, tag, prog, launcher, manifest = sys.argv[1:]
+def read(p):
+    with open(p, "rb") as f:
+        return f.read().replace(b"\r\n", b"\n")
+def add(z, name, data, mode):
+    i = zipfile.ZipInfo(name, time.localtime()[:6])
+    i.create_system = 3                       # Unix, so the mode below is kept when unpacked
+    i.external_attr = (0o100000 | mode) << 16
+    i.compress_type = zipfile.ZIP_DEFLATED
+    z.writestr(i, data)
+with zipfile.ZipFile(out + ".tmp", "w") as z:
+    add(z, "Dave Mirra Freestyle BMX 2", read(prog), 0o755)
+    add(z, "bmx2launcher.py", read(launcher), 0o644)
+    add(z, "release_tag.txt", (tag + "\n").encode(), 0o644)
+    add(z, "recomplauncher.json", read(manifest), 0o644)
+os.replace(out + ".tmp", out)
+' "$MZIP" "$V" "$HERE/linux_program.sh" "$HERE/bmx2launcher.py" "$HERE/../recomplauncher.json"
+echo "packed $MZIP"

@@ -99,25 +99,49 @@ laptops"). After v0.1.8: bmx2.exe gets the game's icon and name (see "Exe
 icon and name"). Next: playtest (see "Next step"). The State sections below
 are older snapshots, kept for history.
 
-## macOS (2026-12-11): started, branch claude/mac
-- Goal: native Apple Silicon (arm64), SDL2 and OpenGL as on Linux, built on the
-  player's Mac. Not playable yet. Done so far: the Apple branches and their test.
+## macOS (2026-12-13): tester build, branch claude/mac, never run on a real Mac
+- Native Apple Silicon (arm64), SDL2 and OpenGL as on Linux, built on the
+  player's Mac by the setup program. Testers: MAC-TESTING.md. Nothing here has
+  run on a real Mac yet; GitHub's Mac checks only our code (no game).
+- Threads: Cocoa wants windows and events on the process's first thread, so on
+  macOS the game stays on it (main.c skips Linux's 64 MB pthread) and links a
+  64 MB stack (-Wl,-stack_size,0x4000000, as Windows' --stack). gsgl_pump keeps
+  the drawable size and refresh rate for the graphics thread, which swaps; the
+  hint SDL_MAC_OPENGL_ASYNC_DISPATCH = 1 sends its context updates to the first
+  thread without waiting (that thread may be waiting for the graphics thread).
+  Guest-thread fibers switch the first thread's stack while AppKit runs on it:
+  expected to be fine, not proven.
+- Retina: SDL_WINDOW_ALLOW_HIGHDPI; sizes are points, drawing uses pixels.
 - gs_gl.c takes every GL function from Apple's OpenGL framework (gl3.h), with no
   EGL: a run without a window uses a hidden one.
 - plat_posix.c: macOS has no pthread_condattr_setclock (event waits are relative
-  there) and no pthread_getcpuclockid (debug statistics show 0).
+  there) and no pthread_getcpuclockid (debug statistics show 0). The arm64
+  fiber switch (from the Android port) gets Mach-O symbol names.
+- Close Game: no prctl on macOS. The setup program passes BMX2_WATCH_PID (its
+  own id) and the game closes when its parent changes (gsgl_watch_program,
+  polled every 500 ms), as Windows' one-folder build does.
+- Menu text: Arial from /System/Library/Fonts/Supplemental.
+- Setup program (MAC in bmx2launcher.py): Apple's command line tools give clang
+  and Python 3 (linux_program.sh says how to get them when xcode-select -p
+  fails); SDL2.framework 2.32.10 comes from the official disk image (pinned
+  SHA-256, mounted read-only, copied with its links so its signature stays),
+  into tools/sdl2 and next to the game (rpath @executable_path). arm64 builds
+  (macOS and Linux on ARM) add -ffp-contract=off -fsigned-char (build.sh too):
+  clang fuses multiply-adds there otherwise and results differ from x86-64.
+  No Android game file option on macOS (no lld there).
+- Release: launcher/release.sh packs DaveMirraFreestyleBMX2-<V>-macOS-arm64.zip
+  (the Linux program and files; RecompLauncher runs a "#!" program outside an
+  .app on a Mac).
 - tools/port_check.sh builds tools/port_check.c with the whole runtime and tests
   the thread switch, the events, the VU's vector arithmetic, and gs_gl.c's
-  shaders, blending, depth, colour wrap, textures and presents. No game code or
-  data. It runs on Linux too; .github/workflows/mac-check.yml runs it on GitHub's
-  Mac (a virtual GPU: a pass there is not proof for a real Mac).
-- Still to do: the window and its events on the process's first thread (Cocoa's
-  rule), Retina, the menu font, the launcher; build.sh and the launcher's _flags
-  for arm64 (-ffp-contract=off -fsigned-char, as port_check.sh: clang fuses
-  multiply-adds there otherwise and results differ from x86-64); add main to the
-  workflow's branches when this is merged.
-- Homebrew's sdl2 is sdl2-compat, a layer over SDL3: window behaviour on that Mac
-  is SDL3's.
+  shaders, blending, depth, colour wrap, textures and presents from a second
+  thread while the first pumps. No game code or data. It runs on Linux too;
+  .github/workflows/mac-check.yml runs it on GitHub's Mac against SDL2 installed
+  the setup program's way, plus the setup program's tests (a virtual GPU: a pass
+  there is not proof for a real Mac).
+- Homebrew's sdl2 is sdl2-compat, a layer over SDL3; the setup program uses the
+  real SDL2 framework instead.
+- Still to do: a real Mac run; add main to the workflow's branches when merged.
 
 ## Linux (2026-11-25): builds and runs on x86-64 Linux, Windows unchanged
 - Platform layer: `runtime/plat.h`. On Windows it is `<windows.h>` and

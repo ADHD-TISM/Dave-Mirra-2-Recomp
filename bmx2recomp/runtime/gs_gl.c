@@ -424,8 +424,50 @@ static void set_fullscreen(int on) {
 }
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 void plat_sdl_event(const SDL_Event *e);
+#ifdef __APPLE__
+/* macOS: AppKit may only be used from the first thread, which runs the game (main.c) and pumps
+ * here. The graphics thread swaps (SDL_MAC_OPENGL_ASYNC_DISPATCH: its context updates go to the
+ * first thread without waiting, so a first thread waiting for the graphics thread cannot hang
+ * them) and reads the drawable size and refresh rate this keeps. */
+static int dr_w, dr_h, dr_hz;
+static void keep_window_facts(void) {
+    int w, h; SDL_GL_GetDrawableSize(win, &w, &h);
+    SDL_DisplayMode m; int i = SDL_GetWindowDisplayIndex(win), hz = i >= 0 && !SDL_GetCurrentDisplayMode(i, &m) ? m.refresh_rate : 0;
+    __atomic_store_n(&dr_w, w, __ATOMIC_RELAXED); __atomic_store_n(&dr_h, h, __ATOMIC_RELAXED); __atomic_store_n(&dr_hz, hz, __ATOMIC_RELAXED);
+}
+
+/* BMX2_WATCH_PID=<pid>: the launcher's program, our parent, which RecompLauncher's Close Game ends. When it is
+ * gone, close the window as its close button does (menu settings kept); end the game if it is still running
+ * WATCH_WAIT_MS later. Before the window exists there is nothing to save, so the game just ends. */
+#define WATCH_WAIT_MS 10000
+static pid_t watch_pid;
+static void *watch_program(void *p) {
+    (void)p;
+    while (getppid() == watch_pid) Sleep(500);
+    LOG("gs: the program that started the game has ended: closing the game\n");
+    if (!__atomic_load_n(&win, __ATOMIC_ACQUIRE)) { LOG("gs: no window yet: the game ends\n"); _exit(1); }
+    SDL_Event q; memset(&q, 0, sizeof q); q.type = SDL_QUIT;
+    SDL_PushEvent(&q);   /* gsgl_pump takes it on the first thread */
+    Sleep(WATCH_WAIT_MS);
+    LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
+    _exit(1);
+    return NULL;
+}
+void gsgl_watch_program(void) {
+    const char *e = getenv("BMX2_WATCH_PID");
+    watch_pid = e ? (pid_t)strtol(e, NULL, 10) : 0;
+    if (watch_pid <= 0) return;
+    if (getppid() != watch_pid) { LOG("gs: the program that started the game has already ended: the game ends\n"); exit(1); }
+    pthread_t t;
+    if (pthread_create(&t, NULL, watch_program, NULL)) LOG("gs: cannot watch the program that started the game\n");
+    else pthread_detach(t);
+}
+#endif
 void gsgl_pump(void) {
     SDL_Event e;
+#ifdef __APPLE__
+    if (win) keep_window_facts();
+#endif
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
         case SDL_QUIT: LOG("gs: window closed\n"); menu_save_pending(); exit(0);   /* settings changed in an open menu are kept */
@@ -471,7 +513,11 @@ void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
 void gsgl_request_scale(int s) { scale_req = s; }
 int gsgl_scale(void) { return scale_req ? scale_req : S; }
 int gsgl_has_focus(void) { return win && shown && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS); }
+#ifdef __APPLE__
+static void client_size(int *w, int *h) { *w = __atomic_load_n(&dr_w, __ATOMIC_RELAXED); *h = __atomic_load_n(&dr_h, __ATOMIC_RELAXED); }
+#else
 static void client_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
+#endif
 static void swap_now(void) { SDL_GL_SwapWindow(win); }
 static BOOL sdl_swap_interval(int i) { return SDL_GL_SetSwapInterval(i) == 0; }
 
@@ -2007,6 +2053,9 @@ static int gl_vendor;   /* of the context's renderer, set at start-up */
 #ifdef __ANDROID__
 static int display_hz(void) { return g_android_hz; }
 static int display_on_other_chip(void) { return 0; }
+#elif defined(__APPLE__)
+static int display_hz(void) { return __atomic_load_n(&dr_hz, __ATOMIC_RELAXED); }   /* gsgl_pump keeps it */
+static int display_on_other_chip(void) { return 0; }
 #elif !defined(_WIN32)
 static int display_hz(void) {
     SDL_DisplayMode m; int i = SDL_GetWindowDisplayIndex(win);
@@ -2162,6 +2211,9 @@ int gsgl_init(int show_window, int scale) {
     } else
 #endif
     {
+#ifdef __APPLE__
+    SDL_SetHint("SDL_MAC_OPENGL_ASYNC_DISPATCH", "1");   /* see gsgl_pump */
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { LOG("gs: SDL video: %s\n", SDL_GetError()); return 0; }
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)) LOG("gs: no gamepads (%s)\n", SDL_GetError());
     int ww = g_cfg.window_w ? g_cfg.window_w : 1280, wh = g_cfg.window_h ? g_cfg.window_h : (g_cfg.widescreen ? 720 : 960);
@@ -2178,8 +2230,12 @@ int gsgl_init(int show_window, int scale) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-    win = SDL_CreateWindow("Dave Mirra Freestyle BMX 2", x, y, ww, wh,
-                           SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (shown ? SDL_WINDOW_SHOWN : SDL_WINDOW_HIDDEN));
+    Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (shown ? SDL_WINDOW_SHOWN : SDL_WINDOW_HIDDEN);
+#ifdef __APPLE__
+    wflags |= SDL_WINDOW_ALLOW_HIGHDPI;   /* Retina: the drawable has the screen's pixels; sizes above are points */
+#endif
+    SDL_Window *w0 = SDL_CreateWindow("Dave Mirra Freestyle BMX 2", x, y, ww, wh, wflags);
+    __atomic_store_n(&win, w0, __ATOMIC_RELEASE);   /* the watch thread (macOS) reads it */
     if (!win) { LOG("gs: SDL window: %s\n", SDL_GetError()); return 0; }
     if (shown && g_cfg.fullscreen) set_fullscreen(1);
     glctx = SDL_GL_CreateContext(win);
@@ -2187,6 +2243,9 @@ int gsgl_init(int show_window, int scale) {
     SDL_GL_MakeCurrent(win, glctx);
     swap_interval_fn = sdl_swap_interval;
     swap_interval_fn(0);   /* choose_vsync() decides at the first present */
+#ifdef __APPLE__
+    keep_window_facts();
+#endif
     SDL_StopTextInput();   /* keys only: no input method on the game window */
     }
 #else

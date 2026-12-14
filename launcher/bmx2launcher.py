@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dave Mirra Freestyle BMX 2 (PS2) recompilation, on Windows and Linux (x86-64):
+"""Dave Mirra Freestyle BMX 2 (PS2) recompilation, on Windows and Linux (x86-64), and macOS (Apple Silicon, being tested):
 builds the game from your own disc and starts it. RecompLauncher
 (recomplauncher.json) runs it; it has no window of its own.
 
@@ -8,7 +8,8 @@ You need your own copy of the game (SLUS-20159, USA, version 1.00) as a
 generators) and SDL3 (SDL3.dll, for gamepads, copied next to the game) are downloaded into tools/, only
 with --accept-downloads; on Linux the
 system's compiler, Python 3, SDL2 and OpenGL/EGL development files are used (nothing
-but the project is downloaded). Nothing is written outside the root folder.
+but the project is downloaded); on macOS Apple's command line tools (clang, Python 3) and SDL2.framework
+(downloaded into tools/sdl2, copied next to the game). Nothing is written outside the root folder.
 
     Dave Mirra Freestyle BMX 2.exe --root DIR --disc=FILE prepare --accept-downloads
                                                download the tools, build the game (RecompLauncher's setup step)
@@ -35,6 +36,7 @@ import hashlib
 import http.client
 import json
 import os
+import platform
 import re
 import shutil
 import struct
@@ -78,6 +80,17 @@ SDL_DLL = "SDL3.dll"
 
 FROZEN = bool(getattr(sys, "frozen", False))
 WIN = os.name == "nt"
+MAC = sys.platform == "darwin"
+# arm64 (Apple Silicon, Linux on ARM): no fused multiply-add (the results would differ from x86-64), char signed as
+# on x86-64 (build.sh does the same)
+ARM64_FLAGS = ["-ffp-contract=off", "-fsigned-char"] if platform.machine().lower() in ("arm64", "aarch64") else []
+# macOS: SDL2 for the window, sound and gamepads, the official framework (zlib licence) from its disk image, pinned
+# and checked. It goes into tools/sdl2 and next to the game (the game finds it there: rpath @executable_path).
+SDL2_MAC_NAME = "SDL2-2.32.10"
+SDL2_MAC_URL = "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/%s.dmg" % SDL2_MAC_NAME
+SDL2_MAC_SHA256 = "4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f"
+SDL2_FRAMEWORK = "SDL2.framework"
+MAC_TOOLS = "Apple's command line tools (open Terminal and run: xcode-select --install)"
 
 
 def _one_folder():
@@ -144,6 +157,7 @@ class Paths:
         self.llvm = os.path.join(self.tools, "llvm-mingw")
         self.pydir = os.path.join(self.tools, "python")
         self.sdldir = os.path.join(self.tools, "sdl3")
+        self.sdl2dir = os.path.join(self.tools, "sdl2")      # macOS: SDL2.framework
         self.discdir = os.path.join(self.root, "Dave Mirra 2")     # where people put their game
         self.game = os.path.join(self.root, "game")
         self.exe = os.path.join(self.game, EXE_FILE)
@@ -475,9 +489,60 @@ def _sdl2_query(kind):
 _linux_missing = {}
 
 
+def mac_missing(P):
+    """macOS: what the build still needs from the system ([] when nothing): Apple's command line tools (clang and
+    Python 3). SDL2 is downloaded (install_toolchain)."""
+    if "mac" in _linux_missing:
+        return _linux_missing["mac"]
+    miss = []
+    try:
+        ok = subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0
+    except OSError:
+        ok = False
+    if not ok or not P.clang:
+        miss.append(MAC_TOOLS)
+    elif not P.tool_python:
+        miss.append("Python 3 (it comes with " + MAC_TOOLS + ")")
+    _linux_missing["mac"] = miss
+    return miss
+
+
+def sdl2_mac_current(P):
+    return _tool_current(P.sdl2dir, os.path.join(P.sdl2dir, SDL2_FRAMEWORK, "SDL2"), "sdl2", SDL2_MAC_NAME)
+
+
+def install_sdl2_mac(P, log):
+    """macOS: SDL2.framework from the official disk image into tools/sdl2 (the disk image is mounted read-only,
+    without showing it, and the framework copied with its links, so its signature stays whole)."""
+    z = os.path.join(P.dl, SDL2_MAC_NAME + ".dmg")
+    log("downloading SDL2 (about 2 MB)")
+    fetch(SDL2_MAC_URL, z, log, SDL2_MAC_SHA256, "SDL2")
+    mnt = tempfile.mkdtemp(prefix="bmx2-sdl2-")
+    tmp = P.sdl2dir + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mnt, z], lambda s: None)
+        try:
+            src = os.path.join(mnt, SDL2_FRAMEWORK)
+            if not os.path.isdir(src):
+                raise Fail("the SDL2 disk image has no %s" % SDL2_FRAMEWORK)
+            os.makedirs(tmp)
+            shutil.copytree(src, os.path.join(tmp, SDL2_FRAMEWORK), symlinks=True)
+        finally:
+            subprocess.run(["hdiutil", "detach", mnt, "-force"], capture_output=True)
+    finally:
+        shutil.rmtree(mnt, ignore_errors=True)
+    _mark_tool(tmp, SDL2_MAC_NAME)
+    replace_dir(tmp, P.sdl2dir)
+    os.remove(z)
+
+
 def linux_missing(P):
     """Linux: what the build still needs from the system, in words for the player ([] when nothing). Checked once
-    per compiler: a compiler, Python 3, and SDL2, OpenGL and EGL headers (tried with the compiler's preprocessor)."""
+    per compiler: a compiler, Python 3, and SDL2, OpenGL and EGL headers (tried with the compiler's preprocessor).
+    macOS: mac_missing."""
+    if MAC:
+        return mac_missing(P)
     cc = P.clang
     if cc in _linux_missing:
         return _linux_missing[cc]
@@ -516,6 +581,8 @@ def linux_missing(P):
 
 
 def compiler_current(P):
+    if MAC:
+        return not mac_missing(P) and sdl2_mac_current(P)
     if not WIN:
         return not linux_missing(P)
     if os.environ.get("BMX2_CLANG"):        # a developer's own compiler: theirs to keep current
@@ -534,10 +601,12 @@ def toolchain_ok(P):
 
 
 def install_toolchain(P, log):
-    if not WIN:     # nothing to download: the system's packages
+    if not WIN:     # nothing to download (macOS: SDL2): the system's packages
         miss = linux_missing(P)
         if miss:
-            raise Fail("Missing: %s. Install them, then run the setup again. %s" % (", ".join(miss), LINUX_PACKAGES))
+            raise Fail("Missing: %s. Install them, then run the setup again.%s" % (", ".join(miss), "" if MAC else " " + LINUX_PACKAGES))
+        if MAC and not sdl2_mac_current(P):
+            install_sdl2_mac(P, log)
         log("build tools: %s and %s" % (P.clang, P.tool_python))
         return
     if not compiler_current(P):
@@ -576,7 +645,22 @@ def sdl_current(P):
 def ensure_sdl(P, accept, log):
     """Windows: SDL3.dll next to the game, for every kind of gamepad. Downloaded once into tools/sdl3 (only with
     accept), then copied into game/ when missing or different. Best effort: a failure is logged and the game keeps
-    to XInput pads."""
+    to XInput pads. macOS: SDL2.framework (install_toolchain) next to the game, which needs it."""
+    if MAC:
+        dst = os.path.join(P.game, SDL2_FRAMEWORK)
+        mark = os.path.join(P.game, "sdl2-version.txt")
+        try:
+            with open(mark, encoding="utf-8") as f:
+                have = f.read().strip()
+        except OSError:
+            have = ""
+        if os.path.isdir(P.game) and sdl2_mac_current(P) and not (have == SDL2_MAC_NAME and os.path.isdir(dst)):
+            shutil.rmtree(dst, ignore_errors=True)
+            shutil.copytree(os.path.join(P.sdl2dir, SDL2_FRAMEWORK), dst, symlinks=True)
+            with open(mark, "w", encoding="utf-8") as f:
+                f.write(SDL2_MAC_NAME + "\n")
+            log("SDL2 placed next to the game")
+        return
     if not WIN:
         return
     failed = P.sdldir + ".failed"        # a failed download is tried again only after a day, not on every start
@@ -1111,10 +1195,13 @@ def _sources(P):
 
 def _flags(P, src):
     # the options build.sh uses, without debug info
-    f = ["-O2", "-fno-strict-aliasing", "-fwrapv", "-I", os.path.join(P.project, "runtime"), "-I", P.gen, "-I", P.gen_vu]
+    f = ["-O2", "-fno-strict-aliasing", "-fwrapv"] + ARM64_FLAGS + \
+        ["-I", os.path.join(P.project, "runtime"), "-I", P.gen, "-I", P.gen_vu]
     if os.path.dirname(src) == os.path.join(P.project, "runtime"):
         f += ["-Wall", "-Wno-unused-but-set-variable", "-Wno-unused-function"]
-        if not WIN:
+        if MAC:
+            f += ["-Wno-misleading-indentation", "-I", os.path.join(P.sdl2dir, SDL2_FRAMEWORK, "Headers")]
+        elif not WIN:
             f += ["-Wno-misleading-indentation"] + (sdl2_flags("cflags") or [])   # as build.sh
     else:
         f += ["-w"]
@@ -1129,8 +1216,12 @@ def _flags(P, src):
 LINK = ["-static", "-Wl,--stack,67108864", "-lwinmm", "-lgdi32", "-luser32", "-lopengl32"]
 
 
-def link_args():
-    """The link options: Windows' LINK, or on Linux SDL2, OpenGL and EGL (as build.sh)."""
+def link_args(P):
+    """The link options: Windows' LINK, on Linux SDL2, OpenGL and EGL (as build.sh), on macOS the frameworks (SDL2
+    found next to the game) and Windows' 64 MB stack for the first thread, which runs the game there (main.c)."""
+    if MAC:
+        return ["-F", P.sdl2dir, "-framework", SDL2_FRAMEWORK[:-10], "-framework", "OpenGL", "-Wl,-rpath,@executable_path",
+                "-Wl,-stack_size,0x4000000", "-lm", "-lpthread"]
     return LINK if WIN else (sdl2_flags("libs") or ["-lSDL2"]) + ["-lGL", "-lEGL", "-lm", "-lpthread"]
 
 
@@ -1169,7 +1260,7 @@ def build_key(P):
              if not os.path.isabs(a)]
     flags += [a for a in _flags(P, os.path.join(P.project, "third_party", "rl_achievements_all.c"))   # its -D/-I too
               if not os.path.isabs(a)]
-    h.update(repr((link_args(), compiler_id(P), flags, RES_ARGS)).encode())   # the compile, icon and link recipe, the compiler
+    h.update(repr((link_args(P), compiler_id(P), flags, RES_ARGS)).encode())   # the compile, icon and link recipe, the compiler
     for p in hdr + src + _resources(P):
         h.update(os.path.basename(p).encode())
         h.update(source_bytes(p))
@@ -1264,7 +1355,7 @@ def compile_game(P, C, log, progress=None):
     log("linking")
     os.makedirs(P.game, exist_ok=True)
     tmp = P.exe + ".new"
-    run([P.clang] + objs + ["-o", tmp] + link_args(), log, cwd=P.root, env=env)
+    run([P.clang] + objs + ["-o", tmp] + link_args(P), log, cwd=P.root, env=env)
     if not os.path.isfile(P.ini):
         with open(P.ini, "w", encoding="utf-8", newline="\n") as f:
             f.write(default_ini_text())
@@ -1531,7 +1622,7 @@ def play(P, C, log, wait=False, extra=()):
         how = {"creationflags": NO_WINDOW} if WIN else {"preexec_fn": _end_with_parent()} if wait else {}
         # one-folder, with a game that can watch this process (built from v0.2.5 source or newer): it closes itself
         # when this process ends (gs_gl.c gsgl_watch_program). An older game keeps the job below instead.
-        watched = wait and ONE_FOLDER and bool(C.get("build_watch"))
+        watched = wait and (ONE_FOLDER or MAC) and bool(C.get("build_watch"))   # macOS: no prctl there
         if watched:
             how["env"] = dict(os.environ, BMX2_WATCH_PID=str(os.getpid()))
         proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, **how)

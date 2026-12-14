@@ -1,9 +1,10 @@
 #!/bin/sh
 # Build bmx2.exe (Windows, llvm-mingw clang) or bmx2 (Linux x86-64: gcc or clang
-# + SDL2 + libGL): generated EE code (gen/) + runtime. Objects cached in build/.
+# + SDL2 + libGL; macOS arm64: clang + SDL2 + the OpenGL framework): generated EE code
+# (gen/) + runtime. Objects cached in build/.
 set -e
 cd "$(dirname "$0")"
-case "$(uname -s)" in Linux) LINUX=1 ;; *) LINUX= ;; esac
+case "$(uname -s)" in Linux) LINUX=1 MAC= ;; Darwin) LINUX=1 MAC=1 ;; *) LINUX= MAC= ;; esac   # LINUX: any POSIX build
 if [ -n "$LINUX" ]; then
   if [ -z "$CC" ]; then if command -v clang >/dev/null; then CC=clang; else CC=gcc; fi; fi
   SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2) || { echo "SDL2 development files are missing (Debian/Ubuntu: apt install libsdl2-dev)"; exit 1; }
@@ -15,9 +16,11 @@ else
 fi
 OPT=${OPT:--O2}
 # objects per system: a Windows checkout used from WSL must not link Windows objects into a Linux build
-if [ -n "$LINUX" ]; then OBJ=build/obj-linux; else OBJ=build/obj; fi
+if [ -n "$MAC" ]; then OBJ=build/obj-mac; elif [ -n "$LINUX" ]; then OBJ=build/obj-linux; else OBJ=build/obj; fi
 export OBJ
 mkdir -p $OBJ
+# arm64: no fused multiply-add (results would differ from x86-64), and char signed as on x86-64
+case "$(uname -m)" in arm64|aarch64) OPT="$OPT -ffp-contract=off -fsigned-char" ;; esac
 CFLAGS="$OPT -g -fno-strict-aliasing -fwrapv -Wall -Wno-unused-but-set-variable -Iruntime -Igen -Igen_vu -Wno-unused-function $SDL_CFLAGS"
 compile() {
   src=$1; obj=$OBJ/$(echo "$src" | tr '/' '_' | sed 's/\.c$/.o/')
@@ -49,7 +52,11 @@ done
 if [ -n "$LINUX" ]; then
   # no exe resources on Linux (the launcher's .desktop entry carries the icon)
   rm -f $OBJ/bmx2_res.o
-  $CC -g $OBJ/*.o -o build/bmx2 $SDL_LIBS -lGL -lEGL -lm -lpthread
+  if [ -n "$MAC" ]; then   # the game runs on the first thread there (main.c): give it Windows' 64 MB stack
+    $CC -g $OBJ/*.o -o build/bmx2 $SDL_LIBS -framework OpenGL -Wl,-stack_size,0x4000000 -lm -lpthread
+  else
+    $CC -g $OBJ/*.o -o build/bmx2 $SDL_LIBS -lGL -lEGL -lm -lpthread
+  fi
   echo "built build/bmx2"
   exit 0
 fi

@@ -39,6 +39,14 @@
         "args": ["--accept-downloads"]
       },
       {
+        "id": "downloads_mac",
+        "label": "Download the project's source and SDL2",
+        "note": "From GitHub, kept in the game's folder (about 7 MB). The game is built with Apple's command line tools (open Terminal and run: xcode-select --install). The Mac version is being tested.",
+        "required": true,
+        "os": ["macos"],
+        "args": ["--accept-downloads"]
+      },
+      {
         "id": "android",
         "label": "Also make the Android game file",
         "note": "A 700 MB zip in the game's folder (Logs opens it) for the Android app. It holds your game: never share it. Linux needs clang and lld.",
@@ -240,6 +248,7 @@
   },
   "system": {
     "windows": { "version": "10", "graphics": { "opengl": "3.3" } },
-    "linux": { "graphics": { "opengl": "3.3" } }
+    "linux": { "graphics": { "opengl": "3.3" } },
+    "macos": { "version": "13", "graphics": { "opengl": "4.1" } }
   }
 }

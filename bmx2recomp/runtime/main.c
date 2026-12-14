@@ -263,7 +263,7 @@ void check_frame_limit(void) {
     }
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)   /* macOS: the game stays on the first thread (Cocoa's windows and events must) and links a 64 MB stack, as Windows */
 /* Linux: the EE's thread 1 runs on this thread's stack. Windows links bmx2.exe
  * with a 64 MB stack (build.sh --stack); here the game runs on a thread made
  * with one (the process's main stack is 8 MB by default). */
@@ -316,7 +316,7 @@ int main(int argc, char **argv) {
         else disc = argv[i];
     }
     setvbuf(stderr, NULL, _IONBF, 0);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     { void gsgl_watch_program(void); gsgl_watch_program(); }   /* BMX2_WATCH_PID: close when the launcher's program ends */
 #endif
     atexit(on_exit_report);

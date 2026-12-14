@@ -1042,7 +1042,7 @@ def test_linux_first_setup_from_a_chd_waits_for_the_project(d):
 
 def test_linux_links_sdl2_opengl_and_egl(d):
     with linux_flow(), _Stubs(sdl2_flags=lambda kind: ["-lSDL2"] if kind == "libs" else ["-I/usr/include/SDL2"]):
-        a = bl.link_args()
+        a = bl.link_args(bl.Paths(d))
         check(a[0] == "-lSDL2" and "-lGL" in a and "-lEGL" in a and "-static" not in a, a)
         f = bl._flags(bl.Paths(d), os.path.join(d, "bmx2recomp", "runtime", "x.c"))
         check("-I/usr/include/SDL2" in f, f)
@@ -1165,6 +1165,60 @@ def test_sdl_unmarked_folder_is_not_current(d):
     with open(os.path.join(P.sdldir, "SDL3.dll"), "wb") as f:
         f.write(b"x")
     check(not bl.sdl_current(P), "an unmarked SDL folder has no pinned version")
+
+
+@contextlib.contextmanager
+def mac_flow():
+    """The launcher's macOS paths (Apple's command line tools, SDL2.framework), on any system."""
+    old = bl.WIN, bl.MAC
+    bl.WIN, bl.MAC = False, True
+    bl._linux_missing.clear()
+    try:
+        yield
+    finally:
+        bl.WIN, bl.MAC = old
+        bl._linux_missing.clear()
+
+
+def test_mac_links_frameworks_and_a_big_first_thread_stack(d):
+    with mac_flow():
+        P = bl.Paths(d)
+        a = bl.link_args(P)
+        check(a[:3] == ["-F", P.sdl2dir, "-framework"] and a[3] == "SDL2" and "OpenGL" in a, a)
+        check("-Wl,-stack_size,0x4000000" in a and "-Wl,-rpath,@executable_path" in a and "-lGL" not in a, a)
+        f = bl._flags(P, os.path.join(d, "bmx2recomp", "runtime", "x.c"))
+        check(os.path.join(P.sdl2dir, "SDL2.framework", "Headers") in f, f)
+        check(bl._resources(P) == [], "resources on macOS")
+
+
+def test_mac_without_command_line_tools_says_how_to_get_them(d):
+    class _R:
+        returncode = 2
+    with mac_flow():
+        old = bl.subprocess.run
+        bl.subprocess.run = lambda *a, **k: _R()
+        try:
+            P = bl.Paths(d)
+            check(not bl.compiler_current(P), "current without the command line tools")
+            expect_fail(lambda: bl.install_toolchain(P, lambda s: None), "xcode-select --install")
+        finally:
+            bl.subprocess.run = old
+
+
+def test_mac_sdl2_goes_next_to_the_game(d):
+    with mac_flow():
+        P = bl.Paths(d)
+        fw = os.path.join(P.sdl2dir, "SDL2.framework")
+        os.makedirs(os.path.join(fw, "Headers"))
+        with open(os.path.join(fw, "SDL2"), "wb") as f:
+            f.write(b"lib")
+        bl._mark_tool(P.sdl2dir, bl.SDL2_MAC_NAME)
+        check(bl.sdl2_mac_current(P), "marked SDL2 not current")
+        os.makedirs(P.game)
+        bl.ensure_sdl(P, False, lambda s: None)
+        check(os.path.isfile(os.path.join(P.game, "SDL2.framework", "SDL2")), files_under(P.game))
+        bl._mark_tool(P.sdl2dir, "SDL2-0.0.0")
+        check(not bl.sdl2_mac_current(P), "another version counts as current")
 
 
 def main():
