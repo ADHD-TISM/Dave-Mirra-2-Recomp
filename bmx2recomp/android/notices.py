@@ -21,7 +21,16 @@ def main(out):
     stb = stb[stb.index("ALTERNATIVE A - MIT License"):]
     stb = stb[:stb.index("*/")].strip()
     rla = ("rl_achievements",)
+    md5 = read(*rla, "third_party", "rcheevos", "src", "util", "md5.c")   # zlib-style licence, not rcheevos's MIT
+    md5 = md5[md5.index("Copyright (C)"):]
+    md5 = md5[:md5.index("*/")].strip()
+    # libchdr's MAME-derived files (chd, huffman, bitstream, cdrom, flac, avhuff): Aaron Giles's BSD-3
+    giles = read(*chd, "src", "libchdr_chd.c")
+    end = "POSSIBILITY OF SUCH DAMAGE."
+    giles = giles[giles.index("Copyright Aaron Giles"):giles.index(end) + len(end)]
+    giles = "\n".join(l[4:] if l.startswith("    ") else l for l in giles.splitlines())
     parts = [("libchdr (CHD disc images)", read(*chd, "LICENSE.txt")),
+             ("libchdr's MAME code: chd, huffman, bitstream, cdrom, flac, avhuff (in libchdr)", giles),
              ("Zstandard 1.5.7 (in libchdr)", read(*chd, "deps", "zstd-1.5.7", "LICENSE")),
              ("miniz 3.1.2 (in libchdr)", miniz),
              ("LZMA SDK 26.02 (in libchdr)", read(*chd, "deps", "lzma-26.02", "LICENSE")),
@@ -29,6 +38,7 @@ def main(out):
              ("stb_truetype (the menu's font)", stb),
              ("Recomp Achievements", read(*rla, "LICENSE")),
              ("rcheevos (in Recomp Achievements)", read(*rla, "third_party", "rcheevos", "LICENSE")),
+             ("rcheevos's md5.c (in Recomp Achievements)", md5),
              ("cJSON (in Recomp Achievements)", read(*rla, "third_party", "cjson", "LICENSE"))]
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write("This app contains the following third-party code.\n")

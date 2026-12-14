@@ -246,8 +246,9 @@ The `.gitignore` only lets source files in.
 ## License
 
 The code in this repository is under the [MIT License](LICENSE), except
-`bmx2recomp/third_party/libchdr` (CHD reading: BSD 3-clause, with its own
-licence files or licence headers for LZMA, miniz, Zstandard and dr_flac),
+`bmx2recomp/third_party/libchdr` (CHD reading: BSD 3-clause, Copyright Romain
+Tisserand, its MAME-derived files BSD 3-clause, Copyright Aaron Giles, with its
+own licence files or licence headers for LZMA, miniz, Zstandard and dr_flac),
 `bmx2recomp/third_party/stb_truetype.h` (the Linux menu's text: public domain
 or MIT, at your choice) and `bmx2recomp/third_party/rl_achievements` (Recomp
 Achievements: the Recomp Achievements License 1.0 in its LICENSE file, free

@@ -52,7 +52,12 @@ miniz = "\n".join(l.strip(" *") for l in miniz.splitlines()).strip()
 flac = read("include", "dr_libs", "dr_flac.h")
 flac = flac[flac.index("This software is available as a choice"):]
 flac = flac[:flac.index("*/")].strip()
+giles = read("src", "libchdr_chd.c")   # libchdr's MAME-derived files: Aaron Giles's BSD-3, notice required in binaries
+end = "POSSIBILITY OF SUCH DAMAGE."
+giles = giles[giles.index("Copyright Aaron Giles"):giles.index(end) + len(end)]
+giles = "\n".join(l[4:] if l.startswith("    ") else l for l in giles.splitlines())
 parts = [("libchdr (CHD reading, in chdread.exe)", read("LICENSE.txt").strip()),
+         ("libchdr's MAME code: chd, huffman, bitstream, cdrom, flac, avhuff (in libchdr)", giles),
          ("Zstandard 1.5.7 (in libchdr)", read("deps", "zstd-1.5.7", "LICENSE").strip()),
          ("miniz 3.1.2 (in libchdr)", miniz),
          ("LZMA SDK 26.02 (in libchdr)", read("deps", "lzma-26.02", "LICENSE").strip()),
