@@ -1,7 +1,7 @@
 #!/bin/sh
 # Step 1 on a device: install the test app, copy the game files, run the tests, bring the results back.
 #   sh android/phone_test.sh <adb serial> <SLUS_201.59> <disc image .bin>     (adb devices lists the serials)
-#   FRAMES=10000 by default; ABI=arm64-v8a forces arm64 on an x86 emulator
+#   FRAMES=10000 by default; ABI=arm64-v8a forces arm64 on an x86 emulator; LIBGAME=<file>: another libgame.so (x86_64 on an x86 emulator)
 # The game files go into the app's own folder; removing the app removes them:  adb -s <serial> uninstall bmx2.test
 set -e
 cd "$(dirname "$0")/.."
@@ -20,7 +20,7 @@ a shell 'echo "$(getprop ro.product.manufacturer) $(getprop ro.product.model), A
 a shell 'dumpsys SurfaceFlinger' | grep -E '^ *GLES|GL_EXT_' > "$O/gles.txt" || true
 a install -r ${ABI:+--abi $ABI} build/android/bmx2test.apk
 a shell am start -n bmx2.test/.MainActivity >/dev/null; sleep 4; a shell am force-stop bmx2.test
-a push build/android-arm64-v8a/libgame.so $E/libgame.so
+a push ${LIBGAME:-build/android-arm64-v8a/libgame.so} $E/libgame.so
 a push "$ELF" $E/SLUS_201.59
 a push "$DISC" $E/disc.bin
 run() { # run <mode> <limit in seconds>
@@ -43,7 +43,7 @@ exact() { # exact <mode>: the game's memory and every vertex must be the PC's
   [ "$gs" = $WANT_GS ] || die "$1: vertices differ from the PC: $gs"
   echo "identical to the PC: game memory and every vertex"
 }
-a logcat -c; a shell am start -n bmx2.test/.MainActivity --es auto load >/dev/null; sleep 8; a logcat -d -s bmx2test | tee "$O/load.txt" | tail -6
+a logcat -c || true; a shell am start -n bmx2.test/.MainActivity --es auto load >/dev/null; sleep 8; a logcat -d -s bmx2test | tee "$O/load.txt" | tail -6
 grep -q 'Game code ready: OK' "$O/load.txt" || die "the phone did not load the game code"
 run real 400
 run turbo 600

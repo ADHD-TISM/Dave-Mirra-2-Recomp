@@ -21,7 +21,7 @@ sed -e 's/android:debuggable="true"/android:debuggable="false"/' -e "s/android:v
 grep -q 'debuggable="false"' $O/work/AndroidManifest.xml || { echo "the manifest's debug flag was not found"; exit 1; }
 grep -q "taskAffinity=\"$APP_ID.game\"" $O/work/AndroidManifest.xml || { echo "the game's task name was not set"; exit 1; }   # not shared with the test app
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -nowarn -source 11 -target 11 -classpath "$JAR" -d $O/work/classes android/app/src/bmx2/test/*.java
-"$BT/d8.bat" --release --min-api 29 --lib "$JAR" --output $O/work $(find $O/work/classes -name '*.class')
+"$BT/d8.bat" --release --min-api 26 --lib "$JAR" --output $O/work $(find $O/work/classes -name '*.class')
 # the classes keep their package (bmx2.test: jni.c's names); only the app's id changes
 "$BT/aapt2" link -o $O/work/a.apk --manifest $O/work/AndroidManifest.xml -I "$JAR" --rename-manifest-package "$APP_ID"
 # the licences of the third-party code in libbmx2.so: they must ship with the app (the Licences button shows them)

@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 ABI=${1:-arm64-v8a}
 NDK=${NDK:-$HOME/Android/Sdk/ndk/30.0.16248370}
-case $ABI in arm64-v8a) T=aarch64-linux-android29;; x86_64) T=x86_64-linux-android29;; *) echo "unknown ABI $ABI"; exit 1;; esac
+case $ABI in arm64-v8a) T=aarch64-linux-android${API:-26};; x86_64) T=x86_64-linux-android${API:-26};; *) echo "unknown ABI $ABI"; exit 1;; esac
 case "$(uname -s)" in Linux) H=linux-x86_64; X=;; *) H=windows-x86_64; X=.exe;; esac
 CC="$NDK/toolchains/llvm/prebuilt/$H/bin/clang$X"
 [ -x "$CC" ] || { echo "no NDK clang at $CC (set NDK)"; exit 1; }

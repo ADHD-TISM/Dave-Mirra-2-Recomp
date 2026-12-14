@@ -11,6 +11,7 @@
 !/.github/workflows/*.yml
 !/LICENSE
 !/README.md
+!/ANDROID.md
 !/MAC-TESTING.md
 !/recomplauncher.json
 !/achievements.json

@@ -22,7 +22,7 @@ a shell am force-stop $PKG
 if [ "$PACK" != keep ]; then
   a shell "mkdir -p $E"
   a push "$ZIP" $E/pack.zip >/dev/null
-  a logcat -c
+  a logcat -c || true   # Android 8 can refuse to clear the main log
   a shell am start -n $PKG/bmx2.test.MainActivity --es auto importzip >/dev/null
   n=0; while [ $n -lt 400 ]; do sleep 5; n=$((n + 5)); a logcat -d -s bmx2test > "$O/import.txt"; grep -q 'import: ' "$O/import.txt" && break; done
   a shell "rm -f $E/pack.zip"

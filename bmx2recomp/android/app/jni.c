@@ -69,6 +69,9 @@ JNIEXPORT void JNICALL Java_bmx2_test_Native_refresh(JNIEnv *e, jclass c, jint h
 }
 void menu_android_back(void);
 JNIEXPORT void JNICALL Java_bmx2_test_Native_back(JNIEnv *e, jclass c) { (void)e; (void)c; menu_android_back(); }
+extern volatile int g_menu_open;
+/* the in-game menu shows: the touch buttons hide Select and Start (they cover its hint line) */
+JNIEXPORT jboolean JNICALL Java_bmx2_test_Native_menuOpen(JNIEnv *e, jclass c) { (void)e; (void)c; return g_menu_open ? JNI_TRUE : JNI_FALSE; }
 /* the version of game file this app needs (pack.txt's abi) */
 JNIEXPORT jint JNICALL Java_bmx2_test_Native_abi(JNIEnv *e, jclass c) { (void)e; (void)c; return (jint)BMX2_GAME_ABI; }
 #include "plat.h"

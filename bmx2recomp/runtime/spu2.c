@@ -473,6 +473,7 @@ static void ring_pull(u32 *o, u32 want) {
 /* ---- Android: an AAudio stream pulls from the ring. A lost device (headphones out, Bluetooth
  * gone) ends the stream: a small thread opens a new one. The app pauses it (spu2_android_pause). */
 #include <aaudio/AAudio.h>
+#include <dlfcn.h>
 #include <pthread.h>
 static AAudioStream *as;
 static pthread_mutex_t as_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -490,7 +491,12 @@ static int as_open(void) {   /* under as_lock */
     AAudioStreamBuilder_setChannelCount(b, 2);
     AAudioStreamBuilder_setSampleRate(b, RATE);
     AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    {   /* Android 9+ only: looked up, so the app still loads on Android 8 */
+        static void (*set_usage)(AAudioStreamBuilder *, aaudio_usage_t);
+        static int looked;
+        if (!looked) { looked = 1; set_usage = (void (*)(AAudioStreamBuilder *, aaudio_usage_t))dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"); }
+        if (set_usage) set_usage(b, AAUDIO_USAGE_GAME);
+    }
     AAudioStreamBuilder_setDataCallback(b, as_pull, NULL);
     AAudioStreamBuilder_setErrorCallback(b, as_error, NULL);
     aaudio_result_t r = AAudioStreamBuilder_openStream(b, &as);

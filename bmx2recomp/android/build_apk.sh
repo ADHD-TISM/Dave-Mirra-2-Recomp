@@ -10,7 +10,7 @@ O=build/android/apk; rm -rf $O; mkdir -p $O/classes $O/lib/arm64-v8a $O/lib/x86_
 for a in arm64-v8a x86_64; do cp build/android-$a${GS:+-$GS}/libbmx2.so $O/lib/$a/; done
 [ -n "$JAVA_HOME" ] || { echo "set JAVA_HOME (JDK 21 or newer: Android Studio's jbr folder)"; exit 1; }
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -nowarn -source 11 -target 11 -classpath "$JAR" -d $O/classes android/app/src/bmx2/test/*.java
-"$BT/d8.bat" --min-api 29 --lib "$JAR" --output $O $(find $O/classes -name '*.class')
+"$BT/d8.bat" --min-api 26 --lib "$JAR" --output $O $(find $O/classes -name '*.class')
 "$BT/aapt2" link -o $O/a.apk --manifest android/app/AndroidManifest.xml -I "$JAR"
 mkdir -p $O/assets; python -I android/notices.py $O/assets/NOTICES.txt   # the third-party licences (Licences button)
 ( cd $O && python -c "

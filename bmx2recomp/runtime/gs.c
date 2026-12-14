@@ -659,5 +659,10 @@ void gs_vsync(void) {
 void gs_init(int show_window, int scale) {
     R[PRMODECONT] = 1;
     if (g_log_gs || getenv("GS_FEATURES")) { fu_on = 1; atexit(fu_report); }
-    if (!gsgl_init(show_window, scale)) { LOG("gs: OpenGL 3.3 initialisation failed\n"); exit(5); }
+    if (!gsgl_init(show_window, scale)) {
+#ifdef __ANDROID__   /* the app's main screen shows a RUN FAILED line */
+        LOG("RUN FAILED: this phone's graphics can't run the game. It needs OpenGL ES 3.2 with framebuffer fetch or dual-source blending.\n");
+#endif
+        LOG("gs: OpenGL 3.3 initialisation failed\n"); exit(5);
+    }
 }

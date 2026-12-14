@@ -32,7 +32,7 @@ final class TouchPad extends View {
     private int stickId = -1;
     private float sx, sy, kx, ky, unit;   // stick centre, knob, size unit
     private int held, sent = -1, sentLx, sentLy;
-    private boolean hidden, menuDown;
+    private boolean hidden, menuDown, menuOpen;   // menuOpen: the in-game menu shows (no Select, Start)
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     TouchPad(Context c) {
@@ -51,6 +51,18 @@ final class TouchPad extends View {
         else send();
         invalidate();
     }
+
+    /** the in-game menu opened or closed: Select and Start hide while it shows (they would cover its hint line;
+     *  the menu does not use them alone, and the menu button or circle closes it) */
+    void setMenuOpen(boolean on) {
+        if (on == menuOpen) return;
+        menuOpen = on;
+        if (on) for (int i = owner.size() - 1; i >= 0; i--) if (gone(owner.valueAt(i))) owner.removeAt(i);
+        held &= on ? ~(Pads.BACK | Pads.START) : ~0;
+        send();
+        invalidate();
+    }
+    private boolean gone(int bit) { return menuOpen && (bit == Pads.BACK || bit == Pads.START); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         unit = Math.min(w, h) / 10f;
@@ -71,7 +83,7 @@ final class TouchPad extends View {
 
     private int hit(float x, float y) {
         float slack = unit * 0.25f;   // a little outside the drawn shape still counts
-        for (Btn b : btns) if (x >= b.r.left - slack && x <= b.r.right + slack && y >= b.r.top - slack && y <= b.r.bottom + slack) return b.bit;
+        for (Btn b : btns) if (!gone(b.bit) && x >= b.r.left - slack && x <= b.r.right + slack && y >= b.r.top - slack && y <= b.r.bottom + slack) return b.bit;
         return 0;
     }
 
@@ -159,6 +171,7 @@ final class TouchPad extends View {
         fill.setColor(stickId >= 0 ? 0x90ffffff : 0x60ffffff);
         c.drawCircle(sx + dx, sy + dy, 0.65f * unit, fill);
         for (Btn b : btns) {
+            if (gone(b.bit)) continue;
             boolean on = b.bit == MENU ? menuDown : (held & b.bit) != 0;
             fill.setColor(on ? 0x90ffffff : 0x38ffffff);
             if (b.round) { c.drawOval(b.r, fill); c.drawOval(b.r, line); }

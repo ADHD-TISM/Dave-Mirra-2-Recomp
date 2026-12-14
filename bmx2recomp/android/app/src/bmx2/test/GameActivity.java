@@ -77,7 +77,7 @@ public class GameActivity extends Activity implements InputManager.InputDeviceLi
         if (Build.VERSION.SDK_INT >= 33)   // Android 13+: the back gesture (predictive Back skips onKeyDown from 16 on)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> { if (started) Native.back(); });
     }
-    private final Runnable rumbleLoop = new Runnable() { @Override public void run() { pads.rumble(); h.postDelayed(this, 50); } };
+    private final Runnable rumbleLoop = new Runnable() { @Override public void run() { pads.rumble(); touch.setMenuOpen(Native.menuOpen()); h.postDelayed(this, 50); } };
     @Override protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
         ((InputManager) getSystemService(Context.INPUT_SERVICE)).unregisterInputDeviceListener(this);
