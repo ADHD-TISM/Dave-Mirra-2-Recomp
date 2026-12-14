@@ -40,11 +40,11 @@ static volatile int open_request;
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_MONITOR,
        IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_VERSION, IT_LICENCES,
-       IT_LOGS, IT_COPYLOG, IT_EXIT, IT_N };
+       IT_LOGS, IT_COPYLOG, IT_RESET, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Monitor",
     "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Stick deadzone", "Version", "Licences",
-    "Log folder", "Copy log", "Exit game",
+    "Log folder", "Copy log", "Reset settings", "Exit game",
 };
 /* the Licences page (the Licences row): what this program is built from, and under which licences.
    The full texts are in the source's third_party folder and THIRD_PARTY_NOTICES.txt. */
@@ -210,6 +210,21 @@ static const char *const ini_key[IT_N] = {
 };
 
 static int sel = IT_RESUME, exit_armed, dirty[IT_N];
+static int reset_state;   /* Reset settings row: 0 idle, 1 armed (press again), 2 done and saved, 3 done, save failed */
+int menu_save_pending(void);
+/* Reset settings: every setting in this menu back to its default (the launcher's), except
+   Fullscreen (switching the window while paused would surprise; F11 changes it). Saved on close. */
+static void reset_defaults(void) {
+    g_cfg.widescreen = 0; g_cfg.stretch = 0; g_cfg.filter = FILTER_SMOOTH;
+    if (!g_cfg.vsync) { g_cfg.vsync = 1; gsgl_recheck_vsync(); }
+    if (gsgl_scale_setting() != 2) gsgl_request_scale(2);
+    g_cfg.monitor[0] = 0; g_spu_volume = 100;
+    g_cfg.pad1 = 1; g_cfg.pad2 = 1; g_cfg.rumble = 1; g_cfg.deadzone = -1;
+    static const int items[] = { IT_WIDE, IT_ASPECT, IT_FILTER, IT_VSYNC, IT_SCALE, IT_MONITOR, IT_VOLUME,
+                                 IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE };
+    for (unsigned k = 0; k < sizeof items / sizeof items[0]; k++) dirty[items[k]] = 1;
+    LOG("menu: settings reset to their defaults (fullscreen kept)\n");
+}
 static const char *const filter_label[FILTER_N] = {   /* in FILTER_* order (config.h) */
     [FILTER_NEAREST] = "Sharp pixels", [FILTER_SMOOTH] = "Smooth", [FILTER_BILINEAR] = "Bilinear", [FILTER_SHARP] = "Sharp bilinear" };
 static const char *const filter_ini[FILTER_N] = {
@@ -257,6 +272,8 @@ static void value_text(int i, char *out, size_t n) {
     case IT_COPYLOG: snprintf(out, n, "%s", copylog_state > 0 ? "Copied" : copylog_state == -1 ? "No log file" : copylog_state < 0 ? "Could not copy" : "Copy"); break;
 #endif
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
+    case IT_RESET: snprintf(out, n, "%s", reset_state == 1 ? "Press again to reset" : reset_state == 2 ? "Done, saved" :
+                            reset_state == 3 ? "Done, not saved yet" : ""); break;   /* 3: bmx2.ini busy: tried again on close */
     }
 }
 
@@ -488,7 +505,7 @@ void menu_render(u32 *pix) {
         font_text(pix, w, h, lab[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES || i == IT_RESET) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
         }
     }
@@ -555,7 +572,7 @@ void menu_render(u32 *pix) {
         RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES || i == IT_RESET) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             DrawTextA(mdc, v, -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }
@@ -576,7 +593,7 @@ void menu_render(u32 *pix) {
 #endif
 
 /* ---- input --------------------------------------------------------------------------- */
-enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK };
+enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_CLOSE };   /* A_CLOSE: F1, closes even from the Licences page */
 static int keyq[16], nkeys;
 
 /* from the window procedure: 1 = the menu took the key */
@@ -584,15 +601,22 @@ static int keyq[16], nkeys;
 static volatile int back_request;
 void menu_android_back(void) { if (g_menu_open) back_request = 1; else open_request = 1; }
 
+/* F1 opens and closes the menu as Esc does, unless bmx2.ini makes it a PS2 button key */
+static int f1_free(void) {
+    for (int k = 0; k < CFG_NKEYS; k++) if (g_cfg.keys[k][0] == VK_F1 || g_cfg.keys[k][1] == VK_F1) return 0;
+    return 1;
+}
 int menu_on_key(WPARAM vk, LPARAM l) {
     int repeat = (l >> 30) & 1;           /* auto-repeat of a held key */
+    int f1 = vk == VK_F1 && f1_free();
     if (!g_menu_open) {
-        if (vk == VK_ESCAPE) { if (!repeat) open_request = 1; return 1; }
+        if (vk == VK_ESCAPE || f1) { if (!repeat) open_request = 1; return 1; }
         return 0;
     }
-    if (repeat && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == VK_BACK)) return 1;   /* arrows repeat */
+    if (repeat && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == VK_BACK || f1)) return 1;   /* arrows repeat */
     int a = vk == VK_UP ? A_UP : vk == VK_DOWN ? A_DOWN : vk == VK_LEFT ? A_LEFT : vk == VK_RIGHT ? A_RIGHT :
-            vk == VK_RETURN || vk == VK_SPACE ? A_OK : vk == VK_ESCAPE || vk == VK_BACK ? A_BACK : A_NONE;
+            vk == VK_RETURN || vk == VK_SPACE ? A_OK : vk == VK_ESCAPE || vk == VK_BACK ? A_BACK :
+            f1 ? A_CLOSE : A_NONE;
     if (a != A_NONE && nkeys < 16) keyq[nkeys++] = a;
     return 1;
 }
@@ -635,7 +659,7 @@ static int held_any(void) {
 }
 
 static void move(int d) {
-    exit_armed = 0;
+    exit_armed = 0; reset_state = 0;
     do { sel = (sel + d + IT_N) % IT_N; } while (is_header(sel));
 }
 
@@ -663,7 +687,7 @@ static void run_menu(void) {
     { extern volatile int g_fast_forward; __atomic_store_n(&g_fast_forward, 0, __ATOMIC_RELEASE); }   /* paused: vsync back on (kernel.c reads Tab again after) */
     back_request = 0;                       /* a Back pressed while the last menu closed is not for this one */
     pad_rumble_stop();
-    sel = IT_RESUME; exit_armed = 0; nkeys = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
+    sel = IT_RESUME; exit_armed = 0; reset_state = 0; nkeys = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
     logs_state = 0; copylog_state = 0;            /* a Log folder / Copy log result shows in the menu it was asked in */
     if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
@@ -677,7 +701,10 @@ static void run_menu(void) {
     pad_prev = pad_menu_buttons();          /* the buttons that opened it are not presses */
     LOG("menu: opened at frame %llu\n", (unsigned long long)g_frame);
     int done = 0; DWORD stop_at = GetTickCount();
+    unsigned pass = 0, armed_pass = 0;   /* Exit game / Reset settings: the confirming press must come in a later
+                                            pass than the arming one (Enter and Cross together are not two presses) */
     while (!done) {
+        pass++;
         gsgl_pump();
         /* a motor stop a pad refused is sent again once a second (pad_vsync does not run while paused) */
         if (GetTickCount() - stop_at >= 1000) { stop_at = GetTickCount(); pad_rumble_stop(); reap_log_opener(); }
@@ -693,18 +720,19 @@ static void run_menu(void) {
                 if (act[k] == A_UP && page_top > 0) page_top--;
                 else if (act[k] == A_DOWN && page_top < last) page_top++;
                 else if (act[k] == A_OK || act[k] == A_BACK || act[k] == A_LEFT) page_top = -1;
+                else if (act[k] == A_CLOSE) { page_top = -1; done = 1; }
                 continue;
             }
             switch (act[k]) {
             case A_UP: move(-1); break;
             case A_DOWN: move(1); break;
             case A_LEFT: case A_RIGHT: change(sel, act[k] == A_LEFT ? -1 : 1); break;
-            case A_BACK: done = 1; break;
+            case A_BACK: case A_CLOSE: done = 1; break;
             case A_OK:
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_EXIT) {
-                    if (exit_armed) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); log_opener_wait(); exit(0); }
-                    exit_armed = 1;
+                    if (exit_armed && pass > armed_pass) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); log_opener_wait(); exit(0); }
+                    if (!exit_armed) { exit_armed = 1; armed_pass = pass; }
                 } else if (sel == IT_LOGS) {
 #ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
                     logs_state = open_log_folder();
@@ -712,6 +740,9 @@ static void run_menu(void) {
 #endif
                 } else if (sel == IT_LICENCES) {
                     page_top = 0;
+                } else if (sel == IT_RESET) {   /* two presses, as Exit game; saved at once, so the row tells */
+                    if (reset_state == 1 && pass > armed_pass) { reset_defaults(); reset_state = menu_save_pending() ? 2 : 3; }
+                    else if (reset_state == 0) { reset_state = 1; armed_pass = pass; }
                 } else if (sel == IT_COPYLOG) {
 #ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
                     copylog_state = copy_log();

@@ -113,7 +113,10 @@ A gamepad works as the PS2 pad, and this guide and the game's menus use the
 PS2 button names. On an Xbox pad, Cross is A, Circle is B, Square is X,
 Triangle is Y, and Select is Back. On a DualShock 4, Select is Share; on a
 DualSense, Select is Create. **Select+Start** (Xbox: Back+Start; DualShock 4:
-Share+Options; DualSense: Create+Options) or **Esc** opens the game's menu. On Windows the setup step downloads SDL3 (about
+Share+Options; DualSense: Create+Options), **Esc** or **F1** opens the game's menu
+(F1 not if you bound it to a PS2 button in `bmx2.ini`). Its **Reset settings**
+row, pressed twice, puts every setting in it back to its default except
+Fullscreen. On Windows the setup step downloads SDL3 (about
 1.2 MB) for PlayStation, Switch Pro and other pads; without it only
 Xbox-style pads work.
 
