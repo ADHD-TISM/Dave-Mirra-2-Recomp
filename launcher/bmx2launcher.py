@@ -941,6 +941,69 @@ def identify(C, path):
     return cached
 
 
+# The Redump dump of the game (recomplauncher.json "dumps" lists the same): a CD, so the dump is the raw
+# 2352-byte-sector .bin, and its size and CRC32 are of that whole file
+DUMP_NAME = "USA, version 1.00, Redump 12389"
+DUMP_SIZE = 720728064
+DUMP_CRC32 = 0xF37EEFCA
+
+
+def dump_check(C, path):
+    """How the image compares with the Redump dump, as (kind, text): kind is "match", "incomplete" (another
+    size), "modified" (the right size, other contents), or "unchecked" (a .iso or .chd: only a raw .bin can be
+    compared). Read once per image (a second or two), then cached. Never stops a build: the boot-file
+    check (check_disc) is what refuses another game."""
+    b = resolve_image(path)
+    st = os.stat(b)
+    # the file's identity and change time too: a same-size copy put in its place with the old time is seen
+    fp = "%s|%d|%d|%d|%d" % (os.path.abspath(b), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns)
+    if os.path.abspath(path) != os.path.abspath(b):   # a .cue: its own path and version too (it decides "unchecked")
+        cs = os.stat(path)
+        fp = "%s|%d|%d|%s" % (os.path.abspath(path), cs.st_size, cs.st_mtime_ns, fp)
+    table = C.get("dumpcheck")
+    cached = table.get(fp) if isinstance(table, dict) else None
+    if not (isinstance(cached, list) and len(cached) == 2 and all(isinstance(x, str) for x in cached)):
+        cached = None   # none yet, or a damaged entry: check again
+    if cached is None:
+        size = st.st_size
+        multi = False
+        if path.lower().endswith(".cue"):   # a .cue with more than one file: its first file is not the whole disc
+            with open(path, encoding="utf-8", errors="replace") as f:
+                multi = len(re.findall(r'^\s*FILE\s+"', f.read(), re.M | re.I)) > 1
+        with open(b, "rb") as f:
+            head = f.read(12)
+        raw = head == b"\x00" + b"\xff" * 10 + b"\x00" and size % 2352 == 0   # a raw CD sector starts with the sync bytes
+        if multi:
+            cached = ["unchecked", "%s names more than one file, so it cannot be compared with the Redump dump "
+                      "(one raw .bin)" % os.path.basename(path)]
+        elif is_chd(b) or not raw:
+            cached = ["unchecked", "%s is a %s, which cannot be compared with the Redump dump (a raw .bin)"
+                      % (os.path.basename(b), "CHD" if is_chd(b) else ".iso / 2048-byte image")]
+        elif size != DUMP_SIZE:
+            cached = ["incomplete", "%s is %d bytes, the Redump dump (%s) is %d: the dump is incomplete or a "
+                      "different one, and the game may fail where data is missing" % (os.path.basename(b), size, DUMP_NAME, DUMP_SIZE)]
+        else:
+            crc = 0
+            with open(b, "rb") as f:
+                while True:
+                    blk = f.read(8 << 20)
+                    if not blk:
+                        break
+                    crc = zlib.crc32(blk, crc)
+            if crc == DUMP_CRC32:
+                cached = ["match", "%s matches the Redump dump (%s)" % (os.path.basename(b), DUMP_NAME)]
+            else:
+                cached = ["modified", "%s has the size of the Redump dump (%s) but other contents (CRC32 %08x, the "
+                          "dump's is %08x): it is modified (patched, translated) or damaged; if the game misbehaves, "
+                          "try a clean dump" % (os.path.basename(b), DUMP_NAME, crc, DUMP_CRC32)]
+        with C.lock:
+            if not isinstance(C.d.get("dumpcheck"), dict):
+                C.d["dumpcheck"] = {}
+            C.d["dumpcheck"][fp] = cached
+            C.save()
+    return tuple(cached)
+
+
 def check_disc(C, path):
     """Raise Fail unless path is this game."""
     have = identify(C, path)
@@ -1047,7 +1110,18 @@ def build_vu_snapshots(P, elf_dir, log):
     return outs
 
 
+def log_dump_check(C, disc, log):
+    """the Redump comparison as a log line; advisory only: no failure in it may stop the build"""
+    try:
+        kind, text = dump_check(C, disc)
+        log(("  " if kind == "match" else "  NOTE: ") + text)
+    except Exception as e:
+        log("  NOTE: the disc image could not be compared with the Redump dump (%s)" % e)
+
+
 def generate(P, C, disc, log):
+    if disc:   # also when the code is up to date: an image replaced in place is still checked (cached when not)
+        log_dump_check(C, disc, log)
     if generated_ok(P, C, disc):
         log("generated code is up to date")
         return
@@ -1843,6 +1917,7 @@ def prepare(P, C, accept, log, android=False):
                 log("Android game file not made: %s" % e)
                 say(0.99, "The Android game file was not made (see the log); the PC game is ready")
     if generated_ok(P, C, disc) and built_ok(P, C):
+        log_dump_check(C, disc, log)   # an image replaced in place is still compared (cached when unchanged)
         ensure_sdl(P, accept, log)
         android_pack()
         say(1, "Already built")

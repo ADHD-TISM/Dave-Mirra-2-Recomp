@@ -1240,6 +1240,53 @@ def test_sdl_unmarked_folder_is_not_current(d):
     check(not bl.sdl_current(P), "an unmarked SDL folder has no pinned version")
 
 
+def test_dump_constants_match_the_manifest(d):
+    import json
+    with open(os.path.join(HERE, "..", "recomplauncher.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    entries = []
+    def walk(o):   # every "dumps" list, wherever the manifest keeps it
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "dumps" and isinstance(v, list):
+                    entries.extend(v)
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(m)
+    redump = [e for e in entries if "Redump 12389" in e.get("name", "")]
+    check(len(redump) == 1 and redump[0].get("size") == bl.DUMP_SIZE and int(redump[0].get("crc32", "0"), 16) == bl.DUMP_CRC32,
+          "DUMP_SIZE / DUMP_CRC32 are the Redump 12389 entry's values in recomplauncher.json")
+
+
+def test_dump_check_kinds(d):
+    """match, modified (same size, other bytes), incomplete (other size), unchecked (.iso); cached per image"""
+    C = bl.Config(os.path.join(d, "cfg.json"))
+    sync = b"\x00" + b"\xff" * 10 + b"\x00"
+    good = ((sync + bytes(range(256)) * 10)[:2352]) * 4    # 4 raw sectors, each with the sync bytes
+    old = bl.DUMP_SIZE, bl.DUMP_CRC32
+    bl.DUMP_SIZE, bl.DUMP_CRC32 = len(good), bl.zlib.crc32(good)
+    try:
+        def img(name, data):
+            p = os.path.join(d, name)
+            with open(p, "wb") as f:
+                f.write(data)
+            return p
+        check(bl.dump_check(C, img("a.bin", good))[0] == "match", "the dump itself matches")
+        check(bl.dump_check(C, img("b.bin", good[:-1] + b"\x01"))[0] == "modified", "one byte changed: modified")
+        check(bl.dump_check(C, img("c.bin", good[:2352 * 3]))[0] == "incomplete", "a sector short: incomplete")
+        check(bl.dump_check(C, img("d.iso", b"\0" * 2048 * 5))[0] == "unchecked", "a .iso cannot be compared")
+        check(bl.dump_check(C, img("e.bin", b"\0" * 2352 * 4))[0] == "unchecked", "no sync bytes: not a raw image")
+        with open(os.path.join(d, "two.cue"), "w") as f:
+            f.write('FILE "a.bin" BINARY\n  TRACK 01 MODE2/2352\nFILE "b.bin" BINARY\n  TRACK 02 AUDIO\n')
+        check(bl.dump_check(C, os.path.join(d, "two.cue"))[0] == "unchecked", "a two-file .cue is not compared")
+        C.d["dumpcheck"] = None                              # a damaged cache is checked again, not an error
+        check(bl.dump_check(C, os.path.join(d, "a.bin"))[0] == "match", "a damaged cache: checked again")
+    finally:
+        bl.DUMP_SIZE, bl.DUMP_CRC32 = old
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
