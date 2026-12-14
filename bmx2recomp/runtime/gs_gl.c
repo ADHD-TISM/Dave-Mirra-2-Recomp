@@ -308,6 +308,22 @@ static BOOL CALLBACK mon_cb(HMONITOR m, HDC d, LPRECT r, LPARAM p) {
 /* menu.c's Monitor row: the monitors found at start-up, by key (name, or "Name#k" for a repeated name) */
 int gsgl_monitor_count(void) { return nmons; }
 const char *gsgl_monitor_name(int i) { return i >= 0 && i < nmons ? mons[i].key : ""; }
+/* menu.c's Copy log row: UTF-8 text onto the clipboard as Unicode text (EE thread, which owns the window); 1 = done */
+int gsgl_clipboard_set(const char *utf8) {
+    int wn = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+    if (wn <= 0) return 0;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (size_t)wn * sizeof(wchar_t));
+    if (!g) return 0;
+    wchar_t *w = GlobalLock(g);
+    if (!w) { GlobalFree(g); return 0; }
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, wn);
+    GlobalUnlock(g);
+    if (!OpenClipboard(wnd)) { GlobalFree(g); return 0; }
+    int ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, g) != NULL;
+    CloseClipboard();
+    if (!ok) GlobalFree(g);   /* the clipboard owns it only once SetClipboardData took it */
+    return ok;
+}
 
 /* menu.c: window state and settings it changes (EE thread, which owns the window) */
 int gsgl_window_shown(void) { return wnd && shown; }
@@ -398,6 +414,7 @@ void gsgl_pump(void) {
 }
 int gsgl_monitor_count(void) { return 0; }             /* Android: the phone's screen only */
 const char *gsgl_monitor_name(int i) { (void)i; return ""; }
+int gsgl_clipboard_set(const char *utf8) { (void)utf8; return 0; }   /* Android: the menu does not offer it */
 int gsgl_window_shown(void) { return shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
 void gsgl_set_fullscreen(int on) { (void)on; }
@@ -513,6 +530,8 @@ static void find_monitor(void) {
 /* menu.c's Monitor row: the monitors found at start-up, by key (name, or "Name#k" for a repeated name) */
 int gsgl_monitor_count(void) { return nmons; }
 const char *gsgl_monitor_name(int i) { return i >= 0 && i < nmons ? mons[i].key : ""; }
+/* menu.c's Copy log row: UTF-8 text onto the clipboard (SDL, the window's thread); 1 = done */
+int gsgl_clipboard_set(const char *utf8) { return SDL_SetClipboardText(utf8) == 0; }
 int gsgl_window_shown(void) { return win && shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
 void gsgl_set_fullscreen(int on) { if (win && shown) set_fullscreen(on); }

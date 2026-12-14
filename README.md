@@ -160,6 +160,13 @@ after every session. Without it, back the folder up yourself.
 
 ## Troubleshooting
 
+- **Reporting a problem:** in the game, press Esc and choose **Copy log**: the
+  game's log (the end of `game\bmx2.log`, 1 MB at most) goes to the clipboard,
+  ready to paste into an issue. It contains your folder paths, which can
+  include your user name; remove them if you want. **Log folder** opens the
+  folder with the logs of the last 10 runs. On Linux, paste the log before
+  you quit the game (without a clipboard manager it goes when the game
+  ends); under Wayland, if paste is empty, open the log file instead.
 - **"is not a disc image" or "does not match":** check that the image is the USA
   version 1.00 (SLUS-20159) and is not compressed.
 - **A message box says the game called code that was not recompiled:** please

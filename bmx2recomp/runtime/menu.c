@@ -39,11 +39,66 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_MONITOR,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_VERSION, IT_LOGS, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_VERSION, IT_LOGS, IT_COPYLOG, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Monitor",
-    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Version", "Log folder", "Exit game",
+    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Version", "Log folder", "Copy log", "Exit game",
 };
+static int copylog_state;   /* Copy log row: 0 not used yet, 1 copied, -1 no log file, -2 could not copy */
+int gsgl_clipboard_set(const char *utf8);
+/* Copy log: the end of this run's log, 1 MB at most from a line start, onto the clipboard for a bug
+   report. The log is the file this process's stderr writes to (RecompLauncher sends it to
+   game\bmx2.log; another copy of the game started later rotates that name, not this file), else
+   bmx2.log in the working folder. Not on Android (the row only says so). */
+#ifndef __ANDROID__
+#ifndef _WIN32
+#include <sys/stat.h>   /* fstat */
+#endif
+static FILE *open_own_log(void) {
+#ifdef _WIN32
+    HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+    if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_DISK) {
+        wchar_t p[1024];
+        DWORD n = GetFinalPathNameByHandleW(h, p, 1024, 0);
+        if (n > 0 && n < 1024) { FILE *f = _wfopen(p, L"rb"); if (f) return f; }
+    }
+#else
+    struct stat st;   /* Linux: stderr a regular file: open that very file, even if rotation took its name */
+    if (fstat(2, &st) == 0 && S_ISREG(st.st_mode)) { FILE *f = fopen("/proc/self/fd/2", "rb"); if (f) return f; }
+#endif
+    return fopen("bmx2.log", "rb");
+}
+static int copy_log(void) {
+    FILE *f = open_own_log();
+    if (!f) return -1;
+    const long long cap = 1LL << 20;
+    long long size = _fseeki64(f, 0, SEEK_END) == 0 ? (long long)_ftelli64(f) : -1;   /* 64-bit: a log over 2 GB too */
+    if (size < 0) { fclose(f); return -2; }
+    int cut = size > cap;
+    long long from = cut ? size - cap - 1 : 0;   /* one byte more: is the cut at a line start? */
+    size_t want = (size_t)(size - from);
+    char *buf = malloc(want + 1);
+    size_t got = 0;
+    int ok = buf && _fseeki64(f, from, SEEK_SET) == 0 && (got = fread(buf, 1, want, f)) == want;
+    fclose(f);
+    if (!ok) { free(buf); return -2; }   /* nothing put on the clipboard */
+    for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';   /* a NUL would end the text early */
+    buf[got] = 0;
+    char *s = buf;
+    if (cut) {   /* start at a whole line: right after the cut if it is a line start, else after the next newline */
+        s = buf + 1;
+        if (buf[0] != '\n') {
+            char *nl = strchr(s, '\n');
+            if (nl) s = nl + 1;
+            else while (*s && ((unsigned char)*s & 0xc0) == 0x80) s++;   /* one long line: not mid-character */
+        }
+    }
+    ok = gsgl_clipboard_set(s);
+    LOG("menu: log %s (%u bytes)\n", ok ? "copied to the clipboard" : "could not be copied", (unsigned)strlen(s));
+    free(buf);
+    return ok ? 1 : -2;
+}
+#endif
 /* Monitor row (gs_gl.c: the monitors found at start-up; config.c monitor_choose): Auto, Primary, then
    each monitor by its own name; the window moves there at the next start */
 int gsgl_monitor_count(void); const char *gsgl_monitor_name(int i);
@@ -105,10 +160,12 @@ static void value_text(int i, char *out, size_t n) {
     case IT_VERSION: if (!strcmp(g_version, "development build")) snprintf(out, n, "%s", "See the app's info");
                      else snprintf(out, n, strlen(g_version) > 17 ? "%.14s..." : "%s", g_version); break;
     case IT_LOGS: snprintf(out, n, "%s", "Not on Android"); break;
+    case IT_COPYLOG: snprintf(out, n, "%s", "Not on Android"); break;
 #else
     case IT_VERSION:   /* the value column is about 330 px at 26 px: a long tag is shortened (the title has it all) */
         snprintf(out, n, strlen(g_version) > 17 ? "%.14s..." : "%s", g_version); break;
     case IT_LOGS: snprintf(out, n, "%s", logs_state > 0 ? "Opened" : logs_state == -2 ? "Busy, try again" : logs_state < 0 ? "Could not open" : "Open"); break;
+    case IT_COPYLOG: snprintf(out, n, "%s", copylog_state > 0 ? "Copied" : copylog_state == -1 ? "No log file" : copylog_state < 0 ? "Could not copy" : "Copy"); break;
 #endif
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
     }
@@ -325,7 +382,7 @@ void menu_render(u32 *pix) {
         font_text(pix, w, h, lab[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
         }
     }
@@ -380,7 +437,7 @@ void menu_render(u32 *pix) {
         RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             DrawTextA(mdc, v, -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }
@@ -486,7 +543,7 @@ static void run_menu(void) {
     pad_rumble_stop();
     sel = IT_RESUME; exit_armed = 0; nkeys = 0;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
-    logs_state = 0;                               /* a Log folder result shows in the menu it was asked in */
+    logs_state = 0; copylog_state = 0;            /* a Log folder / Copy log result shows in the menu it was asked in */
     if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
         snprintf(monitor_start, sizeof monitor_start, "%s", g_cfg.monitor); monitor_start_set = 1;
     }
@@ -523,6 +580,10 @@ static void run_menu(void) {
 #ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
                     logs_state = open_log_folder();
                     LOG("menu: log folder %s\n", logs_state > 0 ? "opened" : logs_state == -2 ? "busy (4 openers running)" : "could not be opened");
+#endif
+                } else if (sel == IT_COPYLOG) {
+#ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
+                    copylog_state = copy_log();
 #endif
                 } else change(sel, 1);
                 break;
