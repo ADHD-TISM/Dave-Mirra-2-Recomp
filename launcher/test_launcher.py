@@ -483,10 +483,17 @@ def test_compile_game_recompiles_every_file_after_a_compiler_change(d):
     try:
         bl.LLVM_NAME = bl.UNMARKED["llvm"]     # the unmarked compiler above counts as this pinned one
         C = bl.Config(P.cfg)
+        C.set("tag", "v1.0.6")
         with _Stubs(run=fake_run):
             bl.compile_game(P, C, lambda s: None)
             n = len(compiled)
             check(n == 4, "first build compiles every source: %r" % compiled)
+            check(C.get("build_tag") == "v1.0.6", ("the build records its tag", C.get("build_tag")))
+            with _Stubs(is_working_copy=lambda P: True):   # a developer's own folder: "local", not the old tag
+                os.remove(P.exe)
+                C.set("build_key", "")
+                bl.compile_game(P, C, lambda s: None)
+                check(C.get("build_tag") == "local", ("own copy", C.get("build_tag")))
             compiled.clear()
             os.remove(P.exe)                    # rebuild with the same compiler: nothing to compile
             bl.compile_game(P, C, lambda s: None)
@@ -884,6 +891,40 @@ def test_play_keeps_the_last_10_logs(d):
     check([text("bmx2.%d.log" % n) for n in range(1, 10)] == ["run-%d" % n for n in range(0, 9)],
           [text("bmx2.%d.log" % n) for n in range(1, 10)])
     check(text("bmx2.10.log") is None, "no 11th log")
+
+
+def test_play_passes_the_built_version(d):
+    # BMX2_VERSION = the tag the game was built from (build_tag), not a newer installed tag; empty when none; watch works
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    open(P.exe, "w").close()
+    iso = os.path.join(d, "game.iso")
+    _make_iso(iso)
+    seen = {}
+
+    class Proc:
+        pid = 4242
+
+        def wait(self, *a):
+            return 0
+
+    def popen(args, **kw):
+        seen["env"] = kw.get("env") or {}
+        return Proc()
+    old = (bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN)
+    try:
+        bl.subprocess.Popen, bl.end_with_us = popen, (lambda proc: None)
+        bl.ONE_FOLDER, bl.FROZEN = False, False
+        bl.play(P, _FakeConfig(disc=iso, tag="v1.0.7", build_tag="v1.0.6"), lambda s: None)
+        check(seen["env"].get("BMX2_VERSION") == "v1.0.6", seen["env"].get("BMX2_VERSION"))
+        bl.play(P, _FakeConfig(disc=iso), lambda s: None)
+        check(seen["env"].get("BMX2_VERSION") == "", ("no tag", seen["env"].get("BMX2_VERSION")))
+        bl.ONE_FOLDER, bl.FROZEN = True, True
+        bl.play(P, _FakeConfig(disc=iso, build_tag="main", build_watch=True), lambda s: None, wait=True)
+        check(seen["env"].get("BMX2_VERSION") == "main" and seen["env"].get("BMX2_WATCH_PID") == str(os.getpid()),
+              ("with the watch", seen["env"].get("BMX2_VERSION"), seen["env"].get("BMX2_WATCH_PID")))
+    finally:
+        bl.subprocess.Popen, bl.end_with_us, bl.ONE_FOLDER, bl.FROZEN = old
 
 
 def test_parse_args_both_disc_forms(d):

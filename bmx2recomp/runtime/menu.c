@@ -39,11 +39,12 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_LOGS, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_VERSION, IT_LOGS, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution",
-    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Log folder", "Exit game",
+    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Version", "Log folder", "Exit game",
 };
+extern char g_version[64];   /* main.c: BMX2_VERSION, or "development build" */
 static int logs_state;   /* Log folder row: 0 not used yet, 1 opened, -1 could not open */
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
@@ -74,9 +75,13 @@ static void value_text(int i, char *out, size_t n) {
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
     case IT_PAD2: snprintf(out, n, "%s", !g_cfg.pad2 ? "Off" : g_cfg.pad1 ? "Gamepad 2" : "Gamepad 1"); break;
-#ifdef __ANDROID__
+#ifdef __ANDROID__   /* the app names its own version (Android's app info) unless it passes BMX2_VERSION */
+    case IT_VERSION: if (!strcmp(g_version, "development build")) snprintf(out, n, "%s", "See the app's info");
+                     else snprintf(out, n, strlen(g_version) > 17 ? "%.14s..." : "%s", g_version); break;
     case IT_LOGS: snprintf(out, n, "%s", "Not on Android"); break;
 #else
+    case IT_VERSION:   /* the value column is about 330 px at 26 px: a long tag is shortened (the title has it all) */
+        snprintf(out, n, strlen(g_version) > 17 ? "%.14s..." : "%s", g_version); break;
     case IT_LOGS: snprintf(out, n, "%s", logs_state > 0 ? "Opened" : logs_state == -2 ? "Busy, try again" : logs_state < 0 ? "Could not open" : "Open"); break;
 #endif
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
@@ -281,7 +286,7 @@ void menu_render(u32 *pix) {
         font_text(pix, w, h, label[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
         }
     }
@@ -336,7 +341,7 @@ void menu_render(u32 *pix) {
         RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
         if (val[i][0]) {
             char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
+            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_VERSION) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
             DrawTextA(mdc, v, -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }

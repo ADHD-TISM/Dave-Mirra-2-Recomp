@@ -2296,7 +2296,8 @@ int gsgl_init(int show_window, int scale) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-    win = SDL_CreateWindow("Dave Mirra Freestyle BMX 2", x, y, ww, wh,
+    char title[128]; { extern char g_version[64]; snprintf(title, sizeof title, "Dave Mirra Freestyle BMX 2 (%s)", g_version); }
+    win = SDL_CreateWindow(title, x, y, ww, wh,
                            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (shown ? SDL_WINDOW_SHOWN : SDL_WINDOW_HIDDEN));
     if (!win) { LOG("gs: SDL window: %s\n", SDL_GetError()); return 0; }
     if (shown && g_cfg.fullscreen) set_fullscreen(1);
@@ -2330,7 +2331,8 @@ int gsgl_init(int show_window, int scale) {
         }
         x = mon_rect.left + (mw - ww) / 2; y = mon_rect.top + (mh - wh) / 2;
     }
-    wnd = CreateWindowA("bmx2recomp", "Dave Mirra Freestyle BMX 2", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
+    char title[128]; { extern char g_version[64]; snprintf(title, sizeof title, "Dave Mirra Freestyle BMX 2 (%s)", g_version); }
+    wnd = CreateWindowA("bmx2recomp", title, WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
     if (shown && g_cfg.fullscreen) set_fullscreen(wnd, 1);

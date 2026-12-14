@@ -29,7 +29,7 @@ acceptance item in the checklist passes; most items have not been run.
 | 15 | Logging and crashes | Partial | `bmx2.log` plus the 9 runs before it (`bmx2.1.log` .. `bmx2.9.log`) kept by the launcher; launcher errors shown where they can be seen; RecompLauncher's Logs button and the in-game menu's **Log folder** row open the log folder (Windows Explorer, Linux xdg-open; not on Android) | Log levels; minidump and crash dialog; "Copy log" in the in-game menu; user names stripped |
 | 16 | Regression tests | Partial | `--turbo`, `--frames`, `PAD_SCRIPT`, `MENU_TEST`, `GS_SHOT` frame ranges, `VU_CHECK`, ProQuest route, 12200-frame level crawls, `launcher/test_launcher.py` | Stored golden images with a compare tool; a replay per level or mode; a frame-time gate |
 | 17 | Config versioning | Partial | `bmx2.ini` written atomically; old pad settings moved to `pad1` / `pad2` once (v1.0.2); `volume` clamped to 0-100; out-of-range `scale` ignored | A version line; step migrations with a backup; clamping of every value; a warning on a bad file |
-| 18 | Licences | Partial | Project `LICENSE`; libchdr, rl_achievements, cJSON, rcheevos, lzma and zstd licence files in `third_party/`; Android notices (`android/notices.py`) | One `THIRD_PARTY_LICENSES` file in the release zip; an About page |
+| 18 | Licences | Partial | Project `LICENSE`; libchdr, rl_achievements, cJSON, rcheevos, lzma and zstd licence files in `third_party/` (the game is compiled on the player's PC from that source); `THIRD_PARTY_NOTICES.txt` in the release zip (launcher, chdread.exe, Python; `launcher/build_exe.sh`); Android notices (`android/notices.py`); the version in the window title and the pause menu's **Version** row (`BMX2_VERSION` from the launcher: the project tag the game was built from, or "local" for a developer's own folder; "development build" otherwise, and "See the app's info" in the Android menu) | A licences page in the game; the Android app passing its version |
 
 ## P1 and P2
 
@@ -38,7 +38,7 @@ acceptance item in the checklist passes; most items have not been run.
 | 6 | Anti-aliasing | Partial | Supersampling through 3D resolution and the area filter | FXAA or SMAA on the 3D layer only. MSAA was rejected: the shadow volumes count layers with exact per-pixel colour wrap, which a multisample resolve would average |
 | 12 | Audio | Partial | Master volume (`volume`, menu); waveOut with recovery on Windows, SDL2 on Linux, AAudio on Android | Music and effects volumes; device picker; latency setting |
 | 13 | Quality-of-life | Partial | Clean Exit in the menu; pause menu; debug captures (`GS_DUMP_KEY` F9, `GS_SHOT_WINDOW`) | Fast-forward key; a player screenshot key at output resolution; accessibility options |
-| 19 | Packaging and updates | Partial | Release zip (one folder, its own Python), RecompLauncher manifest and catalog entry, update through the launcher, settings and saves kept across updates | A version in the window title and an About page; saves outside the install folder |
+| 19 | Packaging and updates | Partial | Release zip (one folder, its own Python), RecompLauncher manifest and catalog entry, update through the launcher, settings and saves kept across updates; the version the game was built from in its window title and pause menu (see 18) | A licences page in the game; saves outside the install folder |
 | 20 | Linux and Steam Deck | Partial | Native Linux build (checked under WSL); Android build | A run on a real Linux PC; Steam Deck preset and test; XDG paths |
 | 29 | Platform integration | Partial | Achievements (`achievements.json`, rl_achievements / rcheevos) | Rich presence; Steam Input |
 | 23 | Texture replacement | Partial | The F9 debug capture dumps one frame's decoded textures as PPM files | Hashing, a pack folder, loading replacements |
@@ -60,6 +60,6 @@ In this order.
    a motion-vector study before any FSR 2/3, DLSS or XeSS work. Any AA or upscaler must keep the shadow wrap exact.
 2. Config versioning (17).
 4. Save backups: the newest 3 per file, from MH2's `mhrecomp/runtime/mc.c` design (9).
-5. Licence file and About page (18).
+5. Licences (18): notices file and the version display done; next: a licences page in the game.
 6. Logging (15): done for 10 logs and the menu's Log folder row; next: "Copy log", log levels.
 7. Widescreen 21:9 and 32:9, HUD anchoring (5, large).

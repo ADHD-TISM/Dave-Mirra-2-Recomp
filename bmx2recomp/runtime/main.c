@@ -7,6 +7,7 @@
 
 ee_state ee;
 int g_log_sys, g_log_io, g_turbo;
+char g_version[64] = "development build";   /* set from BMX2_VERSION at start-up (main) */
 static u64 max_frames;
 
 static const char *elf_name = "SLUS_201.59";
@@ -331,6 +332,20 @@ int main(int argc, char **argv) {
          * Only RecompLauncher sets this variable; read once at start-up. */
         const char *mode = getenv("RECOMPLAUNCHER_MODE");
         if (mode && !strcmp(mode, "bigpicture")) g_cfg.fullscreen = 1;
+    }
+    {   /* the version shown in the window title and the pause menu: BMX2_VERSION, the project source tag the
+         * launcher built this game from (v1.0.6, main, local); letters, digits and . _ + - only, 63 at most.
+         * Read once at start-up. Without it (a build run by hand): "development build". */
+        extern char g_version[64];
+        const char *v = getenv("BMX2_VERSION"); int n = 0;
+        for (; v && v[n] && n < 63; n++) {
+            char c = v[n];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("._+-", c))) break;
+            g_version[n] = c;
+        }
+        g_version[n] = 0;
+        if (!n || (v && v[n])) snprintf(g_version, sizeof g_version, "development build");   /* none, or not a plain tag */
+        LOG("version: %s\n", g_version);
     }
     if (scale_given) g_cfg.scale_match = scale_given == 2;   /* the command line wins over bmx2.ini */
     else if (g_cfg.scale) gs_scale = g_cfg.scale;

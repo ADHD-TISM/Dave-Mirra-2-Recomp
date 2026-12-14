@@ -1291,6 +1291,9 @@ def compile_game(P, C, log, progress=None):
     os.replace(elf + ".new", elf)
     C.set("build_chd", any(os.path.basename(p) == "libchdr_all.c" for p in src))   # before build_key: built_ok trusts it
     C.set("build_watch", _source_watches(src))     # the game can close itself when this program ends (play)
+    # the version this build is made from (play: BMX2_VERSION); a developer's own project folder is "local",
+    # never the release tag a download left in the settings
+    C.set("build_tag", "local" if is_working_copy(P) else str(C.get("tag") or ""))
     C.set("build_key", bk)
     log("game built: %s" % P.exe)
 
@@ -1538,8 +1541,12 @@ def play(P, C, log, wait=False, extra=()):
         # one-folder, with a game that can watch this process (built from v0.2.5 source or newer): it closes itself
         # when this process ends (gs_gl.c gsgl_watch_program). An older game keeps the job below instead.
         watched = wait and ONE_FOLDER and bool(C.get("build_watch"))
+        # the version the game shows (window title, pause menu): the project tag this build was made from
+        # (compile_game records it; an update that is not built yet does not change it). A build from before
+        # this was recorded shows "development build" until the next build.
+        how["env"] = dict(os.environ, BMX2_VERSION=str(C.get("build_tag") or ""))
         if watched:
-            how["env"] = dict(os.environ, BMX2_WATCH_PID=str(os.getpid()))
+            how["env"]["BMX2_WATCH_PID"] = str(os.getpid())
         proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, **how)
     finally:
         logf.close()
