@@ -13,6 +13,11 @@ in for the PS2 hardware. Graphics run on your GPU through OpenGL.
 built on your PC from your own disc image, in
 [RecompLauncher](https://recomplauncher.com).
 
+## Android
+
+The game also runs on Android phones and tablets. Your PC makes a game file
+from your disc, and the Android app imports it. See [ANDROID.md](ANDROID.md).
+
 ## What works
 
 - The intro movies, menus, saving and loading on a memory card.
