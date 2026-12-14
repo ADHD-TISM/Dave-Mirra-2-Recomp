@@ -1223,7 +1223,8 @@ def _flags(P, src):
     if os.path.dirname(src) == os.path.join(P.project, "runtime"):
         f += ["-Wall", "-Wno-unused-but-set-variable", "-Wno-unused-function"]
         if MAC:
-            f += ["-Wno-misleading-indentation", "-I", os.path.join(P.sdl2dir, SDL2_FRAMEWORK, "Headers")]
+            # -F too: the framework's own headers include <SDL2/...>
+            f += ["-Wno-misleading-indentation", "-F", P.sdl2dir, "-I", os.path.join(P.sdl2dir, SDL2_FRAMEWORK, "Headers")]
         elif not WIN:
             f += ["-Wno-misleading-indentation"] + (sdl2_flags("cflags") or [])   # as build.sh
     else:

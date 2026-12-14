@@ -1206,6 +1206,7 @@ def test_mac_links_frameworks_and_a_big_first_thread_stack(d):
         check("-Wl,-stack_size,0x4000000" in a and "-Wl,-rpath,@executable_path" in a and "-lGL" not in a, a)
         f = bl._flags(P, os.path.join(d, "bmx2recomp", "runtime", "x.c"))
         check(os.path.join(P.sdl2dir, "SDL2.framework", "Headers") in f, f)
+        check(f[f.index("-F") + 1] == P.sdl2dir, f)      # SDL2's own headers include <SDL2/...>
         check(bl._resources(P) == [], "resources on macOS")
 
 

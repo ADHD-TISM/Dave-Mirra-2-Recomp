@@ -23,15 +23,15 @@ jobs:
       - name: Setup program tests (Apple's Python, as testers run it)
         run: /usr/bin/python3 -I launcher/test_launcher.py
       - name: Setup program tests (the runner's newer Python)
-        if: always()
+        if: ${{ !cancelled() }}
         run: python3 -I launcher/test_launcher.py
       - name: SDL2 as the setup step installs it
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           python3 -I -c 'import os, sys; sys.path.insert(0, "launcher"); import bmx2launcher as b; P = b.Paths(sys.argv[1]); os.makedirs(P.dl); b.install_sdl2_mac(P, print); sys.exit(not b.sdl2_mac_current(P))' "$RUNNER_TEMP/root"
           codesign -v --strict "$RUNNER_TEMP/root/tools/sdl2/SDL2.framework" && echo "SDL2.framework signature intact"
       - name: Build and run the checks
-        if: always()
+        if: ${{ !cancelled() }}
         run: SDL2_FW="$RUNNER_TEMP/root/tools/sdl2" sh bmx2recomp/tools/port_check.sh
       - name: Program file
         if: always()

@@ -24,7 +24,7 @@ Send only the files named under "What to send back".
 
    Click Install and wait until it finishes. Skip this if they are already installed.
 2. Download `DaveMirraFreestyleBMX2-<version>-macOS-arm64.zip` from the test release.
-3. Safari unzips it into your Downloads folder. Move that folder into your home folder and rename it `BMX2`.
+3. Safari unzips it into your Downloads folder (other browsers: double-click the zip in Downloads). Move that folder into your home folder and rename it `BMX2`.
 4. In Terminal, go to that folder:
 
    ```
