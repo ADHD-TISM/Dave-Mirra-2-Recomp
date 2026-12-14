@@ -332,6 +332,25 @@ No SDL on Android (no download): the app's own Java and the NDK do it.
   (GS_FRAMES_AHEAD, slow-command log, read-back log) Android-only. Left as is: the
   surface wait can time out (2 s) when the graphics queue is far behind; a Home press in
   the first frames, before EGL starts, is not tested.
+- Pixel 9 Pro (Android 17), 2026-12-12: game_test.sh PASSED (fresh ABI 2 pack: import, AAudio 48 kHz,
+  0 underruns, Home and back, Back menu; 4 of 4438 frames over 17 ms). Its menu screenshot showed the
+  SELECT and START touch buttons over the menu's hint line: they now hide while the menu shows
+  (Native.menuOpen, read in the 50 ms rumble loop; TouchPad.setMenuOpen). Checked again: PASSED, hint line clear.
+- Android 8 (API 26), 2026-12-13, for RecompLauncher's Android 8+ store: minSdk 26 (manifest, d8
+  --min-api in build_apk.sh and build_release.sh), app library built for android26 (build_app.sh API=):
+  no ELF TLS and no RELR then (both need 28-29+); AAudioStreamBuilder_setUsage (API 28) looked up
+  by dlsym. libgame.so (packs, still built for android29) has no TLS or RELR and loads on 26, so
+  v1.0.5 packs work. Checked on an API 26 x86_64 emulator (bmx2api26 AVD): import, phone_test.sh
+  PASSED (game memory and every vertex identical to the PC, AAudio 48 kHz). The emulator has only
+  OpenGL ES 3.1 and no blending extensions, so the picture can't run there: the game now logs
+  "RUN FAILED: this phone's graphics can't run the game..." and the release's main screen shows it.
+  Pack import accepts an x86-64 libgame.so on an x86-64 device (emulator). Test scripts: logcat -c
+  may fail on Android 8; phone_test.sh LIBGAME=. Real phones need OpenGL ES 3.2 with framebuffer
+  fetch or dual-source blending. Pixels after the change: game_test.sh PASSED on both (9 Pro: 8 of
+  4438 frames over 17 ms). No-picture turbo on the Pixel 6: 8.69 ms per frame (API 26 build) against
+  8.50 (API 29): emulated TLS (g_on_vu_stage, cur_fiber) costs about 2% at most. The Pixel 6 shows
+  600-944 frames over 17 ms in game_test.sh on 2026-12-13 with either build (140 on 2026-12-11): the
+  phone, not this change; not looked into.
 - Open: hand test of the touch buttons, a real pad and rumble; the menu still lists PC
   items (Fullscreen, Vsync) and keyboard hints; steps 3-6 not run on the Pixel 9 Pro;
   dual-source blending (Adreno) never tested.

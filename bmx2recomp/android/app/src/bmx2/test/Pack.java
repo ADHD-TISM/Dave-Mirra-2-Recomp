@@ -152,8 +152,9 @@ final class Pack {
         try (InputStream i = new FileInputStream(f)) {
             if (i.read(h) != 20) return false;
         } catch (IOException e) { return false; }
-        // ELF, 64-bit, little-endian, shared object (3), machine AArch64 (183)
-        return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[4] == 2 && h[5] == 1 && h[16] == 3 && (h[18] & 0xff) == 183 && h[19] == 0;
+        // ELF, 64-bit, little-endian, shared object (3), machine AArch64 (183); x86-64 (62) on an x86-64 emulator
+        int machine = "x86_64".equals(System.getProperty("os.arch")) ? 62 : 183;
+        return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[4] == 2 && h[5] == 1 && h[16] == 3 && (h[18] & 0xff) == machine && h[19] == 0;
     }
 
     static void wipe(File f) {
