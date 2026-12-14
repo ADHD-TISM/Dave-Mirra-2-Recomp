@@ -252,6 +252,7 @@ static DWORD WINAPI present_thread(void *p) {
         for (int x = 0; x < 512; x += 16) rect(&s, x, 16 * (i % 14), 0x80ff8000u);
         gsgl_present_rect(0, 8, PSMCT32, 0, 0, 512, 224);
         __atomic_store_n(&presented, i + 1, __ATOMIC_RELEASE);
+        if (i % 10 == 9) LOG("window: %d frames presented\n", i + 1);   /* where a crash happened */
     }
     GLenum e = glGetError();
     CHECK(e == 0, "window: OpenGL error %x", e);
@@ -261,7 +262,7 @@ static DWORD WINAPI present_thread(void *p) {
     return 0;
 }
 static void closed_early(void) { printf("FAIL the window was closed\n"); _Exit(1); }   /* gsgl_pump: exit(0) */
-static void check_window(void) {
+static void check_window(int resize) {
     atexit(closed_early);
     if (!gsgl_init(1, 2)) { CHECK(0, "OpenGL did not start"); return; }
     gsgl_unbind_context();
@@ -272,7 +273,9 @@ static void check_window(void) {
     while (!__atomic_load_n(&present_ended, __ATOMIC_ACQUIRE) && GetTickCount() - t < 30000) {
         gsgl_pump(); Sleep(2);
         n = __atomic_load_n(&presented, __ATOMIC_ACQUIRE);
-        if (n > 20 && !sized) { sized = 1; SDL_SetWindowSize(win, 900, 700); }   /* a resize while the other thread presents */
+        if (resize && n > 20 && !sized) {   /* a resize while the other thread presents */
+            sized = 1; LOG("window: resizing\n"); SDL_SetWindowSize(win, 900, 700); LOG("window: resized\n");
+        }
     }
     n = __atomic_load_n(&presented, __ATOMIC_ACQUIRE);
     CHECK(__atomic_load_n(&present_ended, __ATOMIC_ACQUIRE) && n == 60, "window: %d of 60 frames presented in 30 s", n);
@@ -284,7 +287,7 @@ int main(int argc, char **argv) {
     const char *what = argc > 1 ? argv[1] : "cpu";
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!strcmp(what, "gl")) check_gl(argc > 2 ? atoi(argv[2]) : 1);
-    else if (!strcmp(what, "window")) check_window();
+    else if (!strcmp(what, "window")) check_window(!(argc > 2 && !strcmp(argv[2], "noresize")));
     else {
 #ifdef __APPLE__   /* the game runs on the first thread there, linked with Windows' 64 MB stack (port_check.sh) */
         CHECK(pthread_get_stacksize_np(pthread_self()) >= (size_t)64 << 20, "first thread stack %zu bytes, not 64 MB",

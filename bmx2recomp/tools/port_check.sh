@@ -33,7 +33,7 @@ case "$(uname -s)" in
 esac
 $CC -g "$OUT"/*.o -o "$OUT/port_check" $SDL_LIBS $GL -lm -lpthread
 R=0
-for t in cpu "gl 1" "gl 2" window; do
+for t in cpu "gl 1" "gl 2" "window noresize" window; do
   "$OUT/port_check" $t || { echo "port_check $t: FAILED"; R=1; }
 done
 exit $R
