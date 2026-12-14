@@ -40,7 +40,10 @@ def main(out):
              ("rcheevos (in Recomp Achievements)", read(*rla, "third_party", "rcheevos", "LICENSE")),
              ("rcheevos's md5.c (in Recomp Achievements)", md5),
              ("cJSON (in Recomp Achievements)", read(*rla, "third_party", "cjson", "LICENSE"))]
+    with open(os.path.join(TP, "..", "..", "LICENSE"), encoding="utf-8") as f:   # the project's own MIT licence
+        own = f.read()
     with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("This app: Dave Mirra Freestyle BMX 2 recomp\n" + "=" * 60 + "\n\n" + own.strip() + "\n\n")
         f.write("This app contains the following third-party code.\n")
         for name, text in parts:
             f.write("\n" + "=" * 60 + "\n" + name + "\n" + "=" * 60 + "\n\n" + text.strip() + "\n")

@@ -51,15 +51,16 @@ if not n:
     os.remove(out + ".tmp")
     sys.exit("%s is empty" % internal)
 os.replace(out + ".tmp", out)
-' "$ZIP" "$OUT/_internal" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt"
+' "$ZIP" "$OUT/_internal" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt" "$HERE/../LICENSE"
 echo "packed $ZIP"
 # Linux: DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz with the program "Dave Mirra Freestyle BMX 2"
 # (linux_program.sh: runs bmx2launcher.py with the system's Python 3), bmx2launcher.py, release_tag.txt (the pinned
-# project version) and recomplauncher.json. No binaries: the game and chdread are built on the player's PC.
+# project version), recomplauncher.json and the project's LICENSE. No binaries: the game and chdread are built
+# on the player's PC.
 TGZ="$OUT/DaveMirraFreestyleBMX2-$V-Linux-x86_64.tar.gz"
 ${PYTHON:-python} -c '
 import io, os, sys, tarfile, time
-out, tag, prog, launcher, manifest = sys.argv[1:]
+out, tag, prog, launcher, manifest, lic = sys.argv[1:]
 def add(t, name, data, mode):
     i = tarfile.TarInfo(name); i.size = len(data); i.mode = mode; i.mtime = int(time.time())
     t.addfile(i, io.BytesIO(data))
@@ -71,6 +72,7 @@ with tarfile.open(out + ".tmp", "w:gz") as t:
     add(t, "bmx2launcher.py", read(launcher), 0o644)
     add(t, "release_tag.txt", (tag + "\n").encode(), 0o644)
     add(t, "recomplauncher.json", read(manifest), 0o644)
+    add(t, "LICENSE", read(lic), 0o644)              # the project licence (the in-game Licences page points here)
 os.replace(out + ".tmp", out)
-' "$TGZ" "$V" "$HERE/linux_program.sh" "$HERE/bmx2launcher.py" "$HERE/../recomplauncher.json"
+' "$TGZ" "$V" "$HERE/linux_program.sh" "$HERE/bmx2launcher.py" "$HERE/../recomplauncher.json" "$HERE/../LICENSE"
 echo "packed $TGZ"
