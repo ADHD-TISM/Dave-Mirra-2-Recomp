@@ -165,10 +165,19 @@ static int copy_log(void) {
     size_t ccap = strlen(s) * 4 + 64;   /* the tag may be longer than a short folder name */
     char *clean = malloc(ccap);
     if (!clean) { free(buf); return -2; }
-    log_redact(s, clean, ccap);
+    size_t cl = log_redact(s, clean, ccap);
     free(buf);
-    ok = gsgl_clipboard_set(clean);
-    LOG("menu: log %s (%u bytes)\n", ok ? "copied to the clipboard" : "could not be copied", (unsigned)strlen(clean));
+    char *c = clean;
+    if (cl > (size_t)cap) {   /* the tag can be longer than a short folder: still 1 MB at most, from a line start */
+        c = clean + (cl - (size_t)cap);
+        if (c[-1] != '\n') {   /* already at a line start: keep that line */
+            char *nl = strchr(c, '\n');
+            if (nl && nl[1]) c = nl + 1;
+            else while (*c && ((unsigned char)*c & 0xc0) == 0x80) c++;   /* the last line, or one long line: not mid-character */
+        }
+    }
+    ok = gsgl_clipboard_set(c);
+    LOG("menu: log %s (%u bytes)\n", ok ? "copied to the clipboard" : "could not be copied", (unsigned)strlen(c));
     free(clean);
     return ok ? 1 : -2;
 }
