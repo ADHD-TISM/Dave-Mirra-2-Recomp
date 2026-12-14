@@ -137,6 +137,10 @@ SDL3 on Windows (the setup step downloads it) or SDL 2.0.14 or newer on
 Linux; plain Xbox 360 / One pads have no such button. It works on the pads of
 player 1 and player 2.
 
+On Windows and Linux, if a player's gamepad is disconnected while playing (a cable pulled, a
+wireless pad switched off or out of battery), the game pauses in its menu.
+Connect the pad again and choose **Resume**.
+
 **Fast-forward** (Windows and Linux): hold **Tab** to run the game up to 4 times as fast, for
 example through loading screens and intro movies. The sound is off while you
 hold it. There is no fast-forward key if you bound Tab to a PS2 button, and

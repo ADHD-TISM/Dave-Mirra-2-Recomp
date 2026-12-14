@@ -37,6 +37,7 @@
 #include "iop.h"
 #include "plat.h"
 #include <stdlib.h>
+#include <string.h>
 
 /* button bits of the 16-bit word (data[2] low byte, data[3] high byte), active low */
 enum {
@@ -76,11 +77,42 @@ static void slot_seen(DWORD idx, int present) {   /* always logged: player repor
     xi_present[idx] = present;
     LOG("pad: gamepad slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
 }
+/* PAD_UNPLUG_TEST=<frame>[,<frame>] (tests, as PAD_SCRIPT; read once): instead of the real pads, slot 0
+   holds a resting pad until the first frame and again from the second, and slots 1-3 are empty */
+static int ut_on = -1; static u64 ut_gone, ut_back;
+static DWORD pad_get(DWORD idx, xi_state *x) {
+    if (ut_on < 0) {
+        const char *e = getenv("PAD_UNPLUG_TEST"); char *p = NULL;
+        ut_on = e && *e >= '0' && *e <= '9';
+        if (ut_on) {
+            ut_gone = strtoull(e, &p, 10); ut_back = *p == ',' ? strtoull(p + 1, NULL, 10) : 0;
+            LOG("pad: PAD_UNPLUG_TEST: a test pad in slot 0, gone at frame %llu, back at %llu\n",
+                (unsigned long long)ut_gone, (unsigned long long)ut_back);
+        }
+    }
+    if (!ut_on) return xi_get(idx, x);
+    if (idx != 0 || (g_frame >= ut_gone && (!ut_back || g_frame < ut_back))) return 1167;   /* not connected */
+    memset(x, 0, sizeof *x);
+    return 0;
+}
+static u64 retry_at[4]; static int misses[4];
+static u64 last_active[4];   /* the frame (+1) the slot's pad last had a button down or a stick or trigger moved */
+static int pad_active(const xi_state *x) {
+    return x->g.buttons || x->g.lt > 30 || x->g.rt > 30 || abs(x->g.lx) > 7849 || abs(x->g.ly) > 7849 ||
+           abs(x->g.rx) > 8689 || abs(x->g.ry) > 8689;
+}
+/* menu.c, when the menu closes: the game's frames did not advance while it was open, so a slot that
+   went empty before it would wait out its retry delay after Resume; read every slot again now */
+void pad_menu_closed(void) { for (int i = 0; i < 4; i++) retry_at[i] = 0; }   /* misses kept: an empty slot
+                                                                               is read once, not 3 times on one frame */
 static int xi_read(DWORD idx, xi_state *x) {
-    static u64 retry_at[4]; static int misses[4];
     if (!xi_tried) xi_load();
     if (!xi_get || idx > 3 || g_frame < retry_at[idx]) return 0;
-    if (xi_get(idx, x) == 0) { misses[idx] = 0; slot_seen(idx, 1); return 1; }    /* a connected pad that misses one read (a wireless blip) is retried next frame;
+    if (pad_get(idx, x) == 0) {
+        misses[idx] = 0; slot_seen(idx, 1);
+        if (pad_active(x) || ut_on > 0) last_active[idx] = g_frame + 1;   /* the test pad counts as in use */
+        return 1;
+    }    /* a connected pad that misses one read (a wireless blip) is retried next frame;
        only after 3 misses in a row is the slot treated as empty. Empty slots are
        tried again every 0.75-1.5 s (45 + 15 * slot frames), so the slow empty-slot
        reads seldom fall on one frame. */
@@ -167,6 +199,16 @@ static void scan_pads(void) {
     for (int p = 0; p < 2; p++) {
         int s = cur_slot[p];
         if (s == was[p]) continue;
+        /* the pad this player was using is gone (its slot is empty after 3 missed reads, so not a
+           wireless blip; not just moved to the other player by a setting) and no free pad took
+           its place: pause in the menu, as consoles do. Only for a pad used in the last minute,
+           so an idle pad that switches itself off (an unused second pad) does not pause the game.
+           Not when the player's setting turned the pad off (want is 0 then). */
+        if (want[p] && was[p] >= 0 && s < 0 && !xi_present[was[p]] &&
+            last_active[was[p]] && g_frame + 1 - last_active[was[p]] < 3600) {
+            LOG("pad: player %d's gamepad was disconnected at frame %llu: the game pauses\n", p + 1, (unsigned long long)g_frame);
+            void menu_request_open(void); menu_request_open();
+        }
         was[p] = s;
         if (s >= 0) LOG("pad: player %d uses the pad in gamepad slot %d\n", p + 1, s);
         else if (want[p])
@@ -226,7 +268,7 @@ int pad_menu_buttons(void) {
            while waiting, 1 s from the failure, so the 49.7-day tick wrap cannot block it) */
         if (g_menu_open ? waiting[s] && (int)(t - retry_at[s]) < 0 : !xi_present[s]) continue;
         xi_state x;
-        if (xi_get((DWORD)s, &x) == 0) {
+        if (pad_get((DWORD)s, &x) == 0) {
             b |= x.g.buttons; waiting[s] = 0;
             if ((x.g.buttons & 0x0030) == 0x0030) b |= PAD_MENU_CHORD;   /* Start + Back */
         }

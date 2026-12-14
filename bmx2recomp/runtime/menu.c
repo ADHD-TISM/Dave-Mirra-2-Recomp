@@ -608,6 +608,7 @@ static void run_menu(void) {
     while (held_any() && GetTickCount() - t0 < 1500) { gsgl_pump(); gs_present_again(); Sleep(16); }
     nkeys = 0;
     g_pace_restart = 1;                     /* the pause is not a slow frame */
+    { void pad_menu_closed(void); pad_menu_closed(); }   /* a pad plugged back in during the pause works at once */
     g_menu_open = 0;
     LOG("menu: closed%s\n", saved ? ", settings saved" : "");
 }
@@ -636,6 +637,9 @@ static int test_next(void) {
     if (test_pos >= ntest || ++pass % 4) return A_NONE;
     return test_keys[test_pos++];
 }
+
+/* pad.c: a player's gamepad was disconnected: open the menu at this vblank (EE thread, as pad.c) */
+void menu_request_open(void) { open_request = 1; }
 
 /* every vblank, on the EE thread (kernel.c) */
 void menu_vsync(void) {
