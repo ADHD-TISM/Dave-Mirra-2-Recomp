@@ -27,6 +27,7 @@ void gsgl_bind_context(void) {}
 void gsgl_unbind_context(void) {}
 int gsgl_vsync_paced(void) { return 0; }
 double gsgl_swap_wait_ms(void) { return 0; }
+int gsgl_presents_over_1s(void) { return -1; }
 int gsgl_window_shown(void) { return 0; }
 int gsgl_monitor_count(void) { return 0; }
 const char *gsgl_monitor_name(int i) { (void)i; return ""; }

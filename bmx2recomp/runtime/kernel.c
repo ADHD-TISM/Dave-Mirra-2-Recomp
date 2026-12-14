@@ -164,6 +164,9 @@ static void frame_report(void) {
     LOG("frames: %llu timed, %llu over 17 ms, %llu over 25 ms, %llu over 50 ms; worst:", (unsigned long long)fr_n,
         (unsigned long long)fr_17, (unsigned long long)fr_25, (unsigned long long)fr_50);
     for (int k = 0; k < 8 && fr_worst[k] > 0; k++) LOG(" %.1f@%llu", fr_worst[k], (unsigned long long)fr_worst_at[k]);
+    extern int gsgl_presents_over_1s(void);   /* gs_gl.c's present watchdog (Windows); -1 where there is none */
+    int stuck = gsgl_presents_over_1s();
+    if (stuck >= 0) LOG("; presents over 1 s: %d", stuck);
     LOG("\n");
 }
 static void frame_stat(double ms) {

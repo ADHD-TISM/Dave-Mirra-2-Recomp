@@ -262,6 +262,83 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
  * One monitor: gsgl_init still fits the window into its work area. Windows' device names
  * (\\.\DISPLAYn) change between boots; the monitor's own name does not. */
 static RECT mon_rect, prim_rect; static int mon_found, prim_found; static char mon_name[64], prim_name[64];
+
+/* Present watchdog, log only: a present (SwapBuffers) that takes over 1 s is logged by a watcher
+ * thread while it is still stuck, with what may explain it (window mode, monitor, idle time), and
+ * again when it ends. It changes nothing in the game. Seen: rare freezes inside the AMD driver's
+ * present. The graphics thread only stores numbers (no logging, no locks: it never waits on the
+ * watcher); the watcher does all the logging, so its lines come in order.
+ * pw_start: the present's start (QPC), 0 outside a present; pw_frame: the game's frame count when
+ * it began (with the graphics threads on, the picture swapped can be a frame or two older).
+ * pw_over counts presents that took over 1 s, counted by the graphics thread when one ends;
+ * pw_end holds the latest of them as one 64-bit record: its number (16 bits), frame (24 bits) and
+ * milliseconds (24 bits, capped), written in one store, so a line never mixes two. Window mode
+ * and monitor are read when the line is written (the player could change them meanwhile). At a
+ * normal exit, an "ended" line not yet written is lost; the count on the frames: line has it. */
+static volatile LONGLONG pw_start, pw_end;
+static volatile LONG pw_over;
+static volatile u64 pw_frame;
+static LONGLONG pw_freq;
+static DWORD WINAPI present_watch(LPVOID p) {
+    (void)p;
+    LONGLONG logged = 0; unsigned ends_seen = 0;   /* record number 0: none yet */
+    for (;;) {
+        Sleep(250);
+        LONGLONG s = InterlockedCompareExchange64(&pw_start, 0, 0);   /* an atomic read */
+        if (s && s != logged) {
+            LARGE_INTEGER now; QueryPerformanceCounter(&now);
+            u64 fr = pw_frame;
+            /* the same present still: pw_frame belongs to it (else the next present may have set it) */
+            if (now.QuadPart - s >= pw_freq && InterlockedCompareExchange64(&pw_start, 0, 0) == s) {
+                logged = s;
+                SYSTEMTIME st; GetLocalTime(&st);
+                HWND w = *(HWND volatile *)&wnd;
+                const char *mode = !w ? "no window" : IsIconic(w) ? "minimized" : is_full ? "fullscreen" : "windowed";
+                MONITORINFOEXA mi; mi.cbSize = sizeof mi; mi.szDevice[0] = 0;
+                if (w) GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi);
+                LASTINPUTINFO li = { sizeof li, 0 };
+                double idle = GetLastInputInfo(&li) ? (GetTickCount() - li.dwTime) / 1000.0 : -1;
+                LOG("gs: present stuck for over 1 s at %02u:%02u:%02u, frame %llu: %s on %s (started on %s), last input %.0f s ago\n",
+                    st.wHour, st.wMinute, st.wSecond, (unsigned long long)fr, mode, mi.szDevice[0] ? mi.szDevice : "?",
+                    mon_found ? mon_name : "the default monitor", idle);
+            }
+        }
+        unsigned long long rec = (unsigned long long)InterlockedCompareExchange64(&pw_end, 0, 0);
+        unsigned seq = (unsigned)(rec >> 48);
+        if (seq != ends_seen) {   /* a new record; the numbers in between ended since the last check */
+            SYSTEMTIME st; GetLocalTime(&st);
+            LOG("gs: a present over 1 s ended by %02u:%02u:%02u: %.1f s, frame %lu%s\n", st.wHour, st.wMinute, st.wSecond,
+                (double)(rec & 0xffffff) / 1000.0, (unsigned long)((rec >> 24) & 0xffffff),
+                ((seq - ends_seen) & 0xffff) > 1 ? " (and others since the last line)" : "");
+            ends_seen = seq;
+        }
+    }
+    return 0;
+}
+static void present_watch_start(void) {
+    LARGE_INTEGER f; QueryPerformanceFrequency(&f); pw_freq = f.QuadPart;
+    HANDLE t = CreateThread(NULL, 64 << 10, present_watch, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
+/* the graphics thread, right around SwapBuffers */
+static LONGLONG present_watch_begin(void) {
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    pw_frame = g_frame;
+    InterlockedExchange64(&pw_start, t.QuadPart ? t.QuadPart : 1);   /* a full barrier: pw_frame is visible first */
+    return t.QuadPart;
+}
+static void present_watch_end(LONGLONG t0) {
+    InterlockedExchange64(&pw_start, 0);
+    if (!pw_freq) return;
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    if (t.QuadPart - t0 >= pw_freq) {
+        double ms = (double)(t.QuadPart - t0) * 1000.0 / (double)pw_freq;
+        unsigned long long m = ms < 16777215.0 ? (unsigned long long)ms : 0xffffff;   /* 4.6 hours at most */
+        unsigned long long n = (unsigned long long)(InterlockedIncrement(&pw_over) & 0xffff);   /* this record's number */
+        InterlockedExchange64(&pw_end, (LONGLONG)((n << 48) | ((pw_frame & 0xffffff) << 24) | m));
+    }
+}
+int gsgl_presents_over_1s(void) { return (int)InterlockedCompareExchange(&pw_over, 0, 0); }
 typedef struct { char name[64], key[72]; char dev[32]; RECT work; int primary, w, h; } mon_t;
 static mon_t mons[16]; static int nmons;
 static void friendly_name(const char *dev, char *out, size_t n) {   /* the monitor's own name for \\.\DISPLAYn */
@@ -1975,6 +2052,9 @@ static void ftimes_report(void) {
         (unsigned long long)ft_swap8, ft_swap_max);
 }
 
+#ifndef _WIN32
+int gsgl_presents_over_1s(void) { return -1; }   /* the present watchdog is Windows-only */
+#endif
 static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h);
 void gsgl_present_rect(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
     if (ft_from == ~0ull) ft_from = getenv("FT_FROM") ? strtoull(getenv("FT_FROM"), 0, 10) : 0;
@@ -2344,8 +2424,14 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
     LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
     if (ftimes) ftimes_before_swap((u64)t0.QuadPart);
+#ifdef _WIN32
+    LONGLONG pw_t0 = present_watch_begin();
+#endif
     swap_now();
     QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
+#ifdef _WIN32
+    present_watch_end(pw_t0);
+#endif
     if (ftimes) ftimes_after_swap((u64)t0.QuadPart, (u64)t1.QuadPart);
     swap_wait_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart;
     /* Match: after the picture shown, only when this present measured a real picture that has
@@ -2626,6 +2712,7 @@ int gsgl_init(int show_window, int scale) {
     wglDeleteContext(legacy);
     swap_interval_fn = (BOOL (WINAPI *)(int))(void *)wglGetProcAddress("wglSwapIntervalEXT");
     if (swap_interval_fn) swap_interval_fn(0);   /* choose_vsync() decides at the first present */
+    present_watch_start();
 #endif
 #define X(r, n, a) n = (r (APIENTRY *) a)(void *)GL_PROC(#n); if (!n) { LOG("gs: missing %s\n", #n); return 0; }
     GLF(X)
