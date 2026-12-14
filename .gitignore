@@ -6,6 +6,7 @@
 !/.gitattributes
 !/LICENSE
 !/README.md
+!/ANDROID.md
 !/recomplauncher.json
 !/achievements.json
 !/.recomp.json

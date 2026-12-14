@@ -20,6 +20,8 @@ final class Native {
     static native int rumble(int slot);
     /** The phone's Back button: opens the in-game menu, or backs out of it. */
     static native void back();
+    /** The in-game menu shows. */
+    static native boolean menuOpen();
     /** The screen's refresh rate changed (Hz). */
     static native void refresh(int hz);
     /** The game file version this app needs. */

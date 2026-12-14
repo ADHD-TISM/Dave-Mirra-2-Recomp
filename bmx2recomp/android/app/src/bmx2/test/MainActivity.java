@@ -23,13 +23,14 @@ public class MainActivity extends Activity {
     static final String TAG = "bmx2test";
     private TextView out;
     private Button[] buttons;
+    private Button playButton;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setFitsSystemWindows(true);
-        button(l, "Play", () -> play());
+        playButton = button(l, "Play", () -> play());
         button(l, "Import a game pack", () -> pickPack());
         button(l, "Licences", () -> licences());
         if (debug(this)) buttons = new Button[] {   // the test build only (debuggable): never in the release
@@ -42,7 +43,8 @@ public class MainActivity extends Activity {
         };
         out = new TextView(this);
         out.setTextIsSelectable(true);
-        out.setTextSize(12);
+        out.setTextSize(debug(this) ? 12 : 16);
+        out.setPadding(24, 24, 24, 24);
         ScrollView s = new ScrollView(this);
         s.addView(out);
         l.addView(s);
@@ -75,11 +77,18 @@ public class MainActivity extends Activity {
         String done = busy == null && result != null ? result + "\n\n" : "";   // the last import's result
         if (!debug(this)) {   // the release: only what a player needs
             String last = tail(text(new File(getExternalFilesDir(null), "log.txt")), 3);
+            String steps = "\n\nSet up once, in 3 steps:\n\n"
+                + "1. On your PC, open RecompLauncher and choose Dave Mirra Freestyle BMX 2. Tick \"Also make the Android game file\" and run the setup. "
+                + "It makes \"Dave Mirra 2 - Android game pack.zip\" (about 700 MB) in the game's folder.\n\n"
+                + "2. Copy that file to this phone, for example to its Download folder over a USB cable. "
+                + "It holds your game: do not share it.\n\n"
+                + "3. Press \"Import a game pack\" above and pick the file. When the import is done, you can delete the zip.";
             String none = Pack.stale(this) >= 0
-                ? "Your game pack was made for an older version of this app. Make it again with the newest PC setup (Also make the Android game file), copy it to this phone, then press Import a game pack."
-                : "No game pack yet. Make one with the PC launcher (Also make the Android game file), copy it to this phone, then press Import a game pack.";
+                ? "Your game pack was made for an older version of this app. Make it again with the newest PC setup." + steps
+                : "No game pack yet." + steps;
+            playButton.setEnabled(p != null && busy == null);
             out.setText(done + (busy != null ? busy : p != null ? "Game pack ready. Press Play." : none)
-                + (last.startsWith("RUN FAILED") ? "\n\nThe last start failed:\n" + last : ""));
+                + (last.contains("RUN FAILED: ") ? "\n\nThe last start failed:\n" + last.substring(last.indexOf("RUN FAILED: ") + 12).split("\n")[0] : ""));
             return;
         }
         out.setText(done + (busy != null ? busy + "\n\n" : p != null ? "Game pack ready: " + p.disc.getName() + "\n" : "No game pack yet: import one.\n")
