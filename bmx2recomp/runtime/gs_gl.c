@@ -2096,6 +2096,11 @@ static void apply_scale(int s) {
     gsgl_flush();
     for (int i = 0; i < NT; i++) if (tg[i].used) { target_download(&tg[i]); target_free(&tg[i]); }
     for (int i = 0; i < 16; i++) if (zt[i].used) { glDeleteTextures(1, &zt[i].tex); memset(&zt[i], 0, sizeof zt[i]); }
+    /* the scratch textures only grow: drop them so a lower scale does not keep 8x sizes (re-made on demand) */
+    if (fb_tex) glDeleteTextures(1, &fb_tex);
+    if (wrap_tex) glDeleteTextures(1, &wrap_tex);
+    if (old_tex) glDeleteTextures(1, &old_tex);
+    fb_tex = wrap_tex = old_tex = 0; fb_w = fb_h = wrap_w = wrap_h = old_w = old_h = 0;
     LOG("gs: 3D resolution %dx -> %dx\n", S, s);
     S = s;
     __atomic_store_n(&scale_now, s, __ATOMIC_RELEASE);
