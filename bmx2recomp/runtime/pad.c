@@ -72,12 +72,13 @@ static void xi_load(void);
 static u16 rumble_now[4];               /* last motor values sent per XInput slot: large << 8 | small */
 #define RUMBLE_UNKNOWN 0xffff           /* not delivered: the game never makes it (small is 0/1) */
 static int xi_present[4];               /* the slot's last reads found a pad */
-static DWORD last_active[4];   /* GetTickCount (0: not yet) when the slot's pad last had a button down or a stick or
+static DWORD last_active[4];   /* GetTickCount when the slot's pad last had a button down or a stick or
                                   trigger moved: real time, as g_frame stands still while the game is paused */
+static int active_seen[4];     /* last_active holds a time (a tick can be 0, so no marker value) */
 static void slot_seen(DWORD idx, int present) {   /* always logged: player reports need it */
     if (xi_present[idx] == present) return;
     xi_present[idx] = present;
-    if (present) last_active[idx] = 0;   /* a pad (maybe another one) in this slot: not used yet */
+    if (present) active_seen[idx] = 0;   /* a pad (maybe another one) in this slot: not used yet */
     LOG("pad: gamepad slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
 }
 /* PAD_UNPLUG_TEST=<frame>[,<frame>] (tests, as PAD_SCRIPT; read once): instead of the real pads, slot 0
@@ -117,7 +118,7 @@ static int xi_read(DWORD idx, xi_state *x) {
     if (!xi_get || idx > 3 || g_frame < retry_at[idx]) return 0;
     if (pad_get(idx, x) == 0) {
         misses[idx] = 0; slot_seen(idx, 1);
-        if (pad_active(x) || ut_on > 0) last_active[idx] = GetTickCount() | 1;   /* the test pad counts as in use */
+        if (pad_active(x) || ut_on > 0) { last_active[idx] = GetTickCount(); active_seen[idx] = 1; }   /* the test pad counts as in use */
         return 1;
     }    /* a connected pad that misses one read (a wireless blip) is retried next frame;
        only after 3 misses in a row is the slot treated as empty. Empty slots are
@@ -219,7 +220,7 @@ static void scan_pads(void) {
            turned the pad off (want is 0 then). Any player: in a two-player game player 2's lost
            pad pauses it too. */
         if (want[p] && was[p] >= 0 && !xi_present[was[p]] &&
-            last_active[was[p]] && (DWORD)(GetTickCount() - last_active[was[p]]) < 60000) {
+            active_seen[was[p]] && (DWORD)(GetTickCount() - last_active[was[p]]) < 60000) {
             LOG("pad: player %d's gamepad was disconnected at frame %llu: the game pauses\n", p + 1, (unsigned long long)g_frame);
             void menu_request_open(void); menu_request_open();
             /* no spare takes over during the pause: the menu then looks for the lost pad (it may come
