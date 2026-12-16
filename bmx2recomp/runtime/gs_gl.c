@@ -2099,8 +2099,9 @@ static void apply_scale(int s) {
     /* the scratch textures only grow: drop them so a lower scale does not keep 8x sizes (re-made on demand) */
     if (fb_tex) glDeleteTextures(1, &fb_tex);
     if (wrap_tex) glDeleteTextures(1, &wrap_tex);
+    if (wrap_fbo) glDeleteFramebuffers(1, &wrap_fbo);   /* an unbound FBO keeps a deleted attachment alive */
     if (old_tex) glDeleteTextures(1, &old_tex);
-    fb_tex = wrap_tex = old_tex = 0; fb_w = fb_h = wrap_w = wrap_h = old_w = old_h = 0;
+    fb_tex = wrap_tex = wrap_fbo = old_tex = 0; fb_w = fb_h = wrap_w = wrap_h = old_w = old_h = 0;
     LOG("gs: 3D resolution %dx -> %dx\n", S, s);
     S = s;
     __atomic_store_n(&scale_now, s, __ATOMIC_RELEASE);
