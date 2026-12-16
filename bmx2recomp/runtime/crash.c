@@ -220,8 +220,7 @@ static void crash_signal(int sig, siginfo_t *si, void *uc) {
         if (sig != SIGABRT) { wr(o, " at address ", &bad); wr_hex(o, (unsigned long long)(uintptr_t)(si ? si->si_addr : 0), &bad); }   /* abort: no fault address */
         wr(o, "\nframe: ", &bad); wr_dec(o, g_frame, &bad); wr(o, "\nreport: ", &bad);
         if (fd < 0) wr(o, "(could not be written)", &bad);
-        else if (pass) { wr(o, crash_dir_log, &bad); wr(o, path + strlen(crash_dir), &bad); }   /* the log: no user folder */
-        else wr(o, path, &bad);
+        else { wr(o, crash_dir_log, &bad); wr(o, path + strlen(crash_dir), &bad); }   /* log and report: no user folder */
         wr(o, "\n", &bad);
         if (!pass && bad) { close(fd); unlink(path); fd = -1; }
     }

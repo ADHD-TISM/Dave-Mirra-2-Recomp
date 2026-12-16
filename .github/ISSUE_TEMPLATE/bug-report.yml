@@ -65,7 +65,7 @@ body:
         In the game, press **Esc** and choose **Copy log**, then paste here. A long log does not fit: attach `game\bmx2.log` instead (drag it into this box).
         Each start of the game renames the last log: `bmx2.log` is this run, `bmx2.1.log` the run before. If the game crashed, froze or did not start and you started it again since, attach `bmx2.1.log` (the run that went wrong), not Copy log.
         If the game crashed, put the newest files in `game\crashes` in a zip and attach that (GitHub refuses .dmp files). A crash dump holds folder names and pieces of the game's memory.
-        Linux: the same files, in the `game/` folder. Android: the app has no log to copy; write "Android" here.
+        Linux: the same files, in the `game/` folder; the crash `.txt` lists the game's folder in its backtrace lines. Android: the app has no log to copy; write "Android" here.
         Read it before posting and remove anything private.
     validations:
       required: true
