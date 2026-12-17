@@ -171,7 +171,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 /* ---- window --------------------------------------------------------------- */
 static int shown, S = 2;
 static BOOL (WINAPI *swap_interval_fn)(int);
-static int vsync_interval, frames_since_check;
+static int vsync_interval = -1, frames_since_check;   /* -1: choose_vsync logs its first choice */
 static double swap_wait_ms;
 static u64 n_presents, n_present_gaps, n_present_gaps_late; static double present_gap_max;
 static void choose_vsync(void);
@@ -1192,7 +1192,7 @@ static int ring_wrapped = 1;      /* vbo got new storage: sprite_edges orphans u
 /* put bytes into the bound ring where the GPU reads nothing yet (the ring only moves forward
  * and gets new storage when full). On phones glBufferSubData waits for, or copies, a busy buffer. */
 static void ring_write(ptrdiff_t off, u32 bytes, const void *v) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__APPLE__)   /* Apple's GL may also wait for a buffer the GPU still reads */
     void *p = glMapBufferRange(GL_ARRAY_BUFFER, off, bytes, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
     if (p) { memcpy(p, v, bytes); if (glUnmapBuffer(GL_ARRAY_BUFFER)) return; }   /* false: the store was lost, write it again */
 #endif
@@ -2125,12 +2125,15 @@ static void choose_vsync(void) {
            (a 50 Hz TV) waiting would slow the game: timer pacing
            as before. */
         if (!want && hz > 61) want = 1;
+#ifdef __APPLE__
+        if (!hz) want = 1;   /* SDL found no rate (seen on a 120 Hz MacBook Pro): Mac screens run 60 Hz or more */
+#endif
     }
     /* a driver may refuse an interval (2 at 120 Hz): use the interval it took, 1 or else 0
        (timer pacing), and do not ask for the refused one again */
     static int last_other, last_hz, refused_want = -1, refused_got;
     if (want && want == refused_want) want = refused_got;
-    if (want != vsync_interval && !swap_interval_fn(want)) {
+    if (want != vsync_interval && swap_interval_fn && !swap_interval_fn(want)) {
         int got = want > 1 && swap_interval_fn(1) ? 1 : 0;
         if (!got) swap_interval_fn(0);
         LOG("gs: the driver refused swap interval %d: using %d\n", want, got);
