@@ -84,6 +84,7 @@ void plat_sdl_event(const SDL_Event *e) {
         SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c));
         for (int i = 0; i < 4; i++) if (slot[i] && slot_id[i] == id) { SDL_GameControllerClose(c); return; }   /* already open */
         slot[k] = c; slot_id[k] = id;
+        void pad_slot_new(int); pad_slot_new(k);   /* a new pad here: not used yet (pad.c's pause rule) */
         fprintf(stderr, "pad: %s is gamepad %d\n", SDL_GameControllerName(c) ? SDL_GameControllerName(c) : "a controller", k + 1);
     } else if (e->type == SDL_CONTROLLERDEVICEREMOVED) {
         for (int k = 0; k < 4; k++)

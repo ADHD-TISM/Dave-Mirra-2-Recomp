@@ -4,10 +4,16 @@
  *            memory: MiniDumpNormal), and bmx2_<date>_<time>.txt (error, address, module, version, frame);
  *            then a dialog names both files and says they hold folder paths (which can include the
  *            user name). The newest 10 reports are kept.
- *   Linux:   bmx2_<unix time>.txt with the signal, the address and a backtrace, written with
- *            async-signal-safe calls only; then the crash goes on as before (core file, exit status).
+ *   Linux:   bmx2_<unix time>.txt with the signal, the address and a backtrace (module file name +
+ *            offset, no folder paths), written with async-signal-safe calls only; then the crash goes
+ *            on as before (core file, exit status).
+ * The .txt holds no folder paths, so it is the file to attach to a public bug report; the Windows .dmp
+ * stays on the PC unless a developer asks for it.
  *   Android: nothing here (the app sees the crash).
  * crash_install runs once at start-up, from main. */
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE   /* dl_iterate_phdr (link.h), before any system header */
+#endif
 #include "rt.h"
 #include "plat.h"
 #include <stdio.h>
@@ -133,10 +139,11 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
         if (texted)
             snprintf(msg, sizeof msg, "Dave Mirra Freestyle BMX 2 stopped because of an error.\n\n"
                      "A crash report was saved on this PC (nothing is sent anywhere):\n%s\n%s\n\n"
-                     "The files contain folder paths, which can include your user name; the .dmp file also holds "
-                     "pieces of the game's memory (its thread stacks).\n\n"
-                     "If you want to report the problem, open an issue on the project's GitHub page and attach "
-                     "these files and the game's log (bmx2.log in the same game folder).",
+                     "To report the problem, open an issue on the project's GitHub page and attach the .txt file "
+                     "(it has no folder paths) and the game's log (bmx2.log in the game folder). Anyone can read "
+                     "what you attach there: read the log first and remove anything private.\n\n"
+                     "Keep the .dmp file on this PC: it holds folder paths, which can include your user name, and "
+                     "pieces of the game's memory. Send it only if a developer asks for it.",
                      txt, dumped ? dmp : "(no minidump: it could not be written)");
         else
             snprintf(msg, sizeof msg, "Dave Mirra Freestyle BMX 2 stopped because of an error.\n\n"
@@ -173,8 +180,32 @@ void crash_install(int show_window) {
 #include <sys/stat.h>
 
 static char crash_dir[512];   /* full path of crashes/, found at start-up */
-static char crash_dir_log[2112];   /* the same for the log: $HOME instead of the home folder (logpriv.c) */
 static char alt_stack[64 * 1024];
+
+/* the loaded modules (file name only, load address, range), listed at start-up: the backtrace is written as
+   name+offset, with no folder paths (backtrace_symbols_fd writes each module's full path).
+   shortcut: a library loaded after crash_install (the OpenGL driver) is written as a bare address; list the
+   modules again after the window opens if those frames are needed. */
+#include <link.h>
+static struct { uintptr_t base, lo, hi; char name[48]; } mods[64]; static int n_mods;
+static int mod_add(struct dl_phdr_info *info, size_t size, void *d) {
+    (void)size; (void)d;
+    if (n_mods >= 64) return 1;
+    uintptr_t lo = UINTPTR_MAX, hi = 0;
+    for (int i = 0; i < info->dlpi_phnum; i++)
+        if (info->dlpi_phdr[i].p_type == PT_LOAD) {
+            uintptr_t a = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr, e = a + info->dlpi_phdr[i].p_memsz;
+            if (a < lo) lo = a;
+            if (e > hi) hi = e;
+        }
+    if (hi <= lo) return 0;
+    const char *n = info->dlpi_name && *info->dlpi_name ? info->dlpi_name : "bmx2";   /* "": the program itself */
+    const char *sl = strrchr(n, '/');
+    mods[n_mods].base = info->dlpi_addr; mods[n_mods].lo = lo; mods[n_mods].hi = hi;
+    snprintf(mods[n_mods].name, sizeof mods[0].name, "%s", sl ? sl + 1 : n);
+    n_mods++;
+    return 0;
+}
 
 /* async-signal-safe writers (no printf); *bad is set when a write comes up short (a full disk) */
 static void wr(int fd, const char *s, int *bad) {
@@ -220,14 +251,22 @@ static void crash_signal(int sig, siginfo_t *si, void *uc) {
         if (sig != SIGABRT) { wr(o, " at address ", &bad); wr_hex(o, (unsigned long long)(uintptr_t)(si ? si->si_addr : 0), &bad); }   /* abort: no fault address */
         wr(o, "\nframe: ", &bad); wr_dec(o, g_frame, &bad); wr(o, "\nreport: ", &bad);
         if (fd < 0) wr(o, "(could not be written)", &bad);
-        else { wr(o, crash_dir_log, &bad); wr(o, path + strlen(crash_dir), &bad); }   /* log and report: no user folder */
+        else { wr(o, "crashes", &bad); wr(o, path + strlen(crash_dir), &bad); }   /* log and report: relative, no folder path */
         wr(o, "\n", &bad);
         if (!pass && bad) { close(fd); unlink(path); fd = -1; }
     }
     if (fd >= 0) {
         alarm(10);   /* an unwinder that hangs: SIGALRM's default action ends the game (async-signal-safe) */
         void *bt[48]; int n = backtrace(bt, 48), bad = 0;
-        wr(fd, "backtrace:\n", &bad); backtrace_symbols_fd(bt, n, fd);
+        wr(fd, "backtrace:\n", &bad);
+        for (int k = 0; k < n; k++) {   /* name+offset (addr2line -e <name> <offset>), or the bare address */
+            uintptr_t a = (uintptr_t)bt[k]; int m = 0;
+            while (m < n_mods && !(a >= mods[m].lo && a < mods[m].hi)) m++;
+            wr(fd, "  ", &bad);
+            if (m < n_mods) { wr(fd, mods[m].name, &bad); wr(fd, "+", &bad); wr_hex(fd, a - mods[m].base, &bad); }
+            else wr_hex(fd, a, &bad);
+            wr(fd, "\n", &bad);
+        }
         close(fd);
     }
     /* SA_RESETHAND: returning runs the faulting instruction again with the default action (core, status) */
@@ -241,7 +280,7 @@ void crash_install(int show_window) {
         else if (getcwd(full, sizeof full) && strlen(full) + 9 < sizeof crash_dir) { size_t fl = strlen(full); memcpy(crash_dir, full, fl); memcpy(crash_dir + fl, "/crashes", 9); }
         else snprintf(crash_dir, sizeof crash_dir, "crashes");
     }
-    log_redact(crash_dir, crash_dir_log, sizeof crash_dir_log);   /* main ran log_private_init first */
+    dl_iterate_phdr(mod_add, NULL);   /* the modules for the backtrace (not async-signal-safe: here, not in the handler) */
     {   /* the newest 10 reports stay (bmx2_<unix time>[_k].txt sorts by time) */
         static char names[256][64]; int n = 0;
         DIR *d = opendir(crash_dir);

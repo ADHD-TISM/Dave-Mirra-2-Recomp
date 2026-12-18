@@ -218,14 +218,14 @@ static void guest_printf(u32 fmt_addr, int first_arg) {
 static int cd_read(u32 lsn, u32 count, u32 dst) {
     if (!disc_image) {
         disc_image = fopen(g_disc_image, "rb");
-        if (!disc_image) { LOG("iop: cannot open disc image %s\n", g_disc_image); exit(1); }
+        if (!disc_image) { LOG("iop: cannot open disc image %s\n", log_name(g_disc_image)); exit(1); }
     }
     /* a .chd (chd_disc.c), raw .bin (2352-byte MODE2 sectors, data at 24) or a plain .iso (2048-byte sectors) */
     static int iso = -1, chd = -1;
     if (chd < 0) {
         chd = chd_disc_is_chd(disc_image);
         char err[160];
-        if (chd && chd_disc_open(disc_image, err, sizeof err)) { LOG("iop: cannot read disc image %s: %s\n", g_disc_image, err); exit(1); }
+        if (chd && chd_disc_open(disc_image, err, sizeof err)) { LOG("iop: cannot read disc image %s: %s\n", log_name(g_disc_image), err); exit(1); }
     }
     if (chd) {
         for (u32 k = 0; k < count; k++) {

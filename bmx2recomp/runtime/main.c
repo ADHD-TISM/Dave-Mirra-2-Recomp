@@ -87,7 +87,7 @@ void ee_break(u32 pc, u32 code) { LOG("ee: break %u at %08x\n", code, pc); }
 
 static void load_elf(const char *path) {
     FILE *f = fopen(path, "rb");
-    if (!f) { LOG("cannot open %s\n", path); exit(1); }
+    if (!f) { LOG("cannot open %s\n", log_name(path)); exit(1); }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     u8 *d = malloc(n); if (fread(d, 1, n, f) != (size_t)n) exit(1); fclose(f);
     u32 phoff; u16 phnum; memcpy(&phoff, d + 0x1c, 4); memcpy(&phnum, d + 0x2c, 2);
@@ -334,7 +334,7 @@ int main(int argc, char **argv) {
     atexit(on_exit_report);
     { void prof_init(void); prof_init(); }
     watch_setup();
-    if (!SetCurrentDirectoryA(disc)) { LOG("cannot enter disc folder %s\n", disc); return 1; }
+    if (!SetCurrentDirectoryA(disc)) { LOG("cannot enter disc folder %s\n", log_name(disc)); return 1; }
     { void crash_install(int); crash_install(show_window); }   /* crash.c: reports in crashes\ here, on this PC only */
     config_load("bmx2.ini");
     {   /* RecompLauncher's Big Picture mode (a controller on the couch): start fullscreen; F11 still toggles.

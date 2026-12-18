@@ -92,7 +92,7 @@ static int mc_close(int k) {
     ok = fclose(f) == 0 && ok;
     if (ok) ok = rename(tmp, final) == 0;
 #endif
-    if (!ok) { remove(tmp); LOG("mc: could not write %s (disk full?): the old file is kept\n", final); }
+    if (!ok) { remove(tmp); LOG("mc: could not write %s (disk full?): the old file is kept\n", log_name(final)); }
     else if (tf) set_times(final, fd_times[k], tf & 1, tf & 2);
     return ok ? OK : DENIED;
 }

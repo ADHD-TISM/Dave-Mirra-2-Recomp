@@ -65,6 +65,7 @@ static void add_pad(unsigned id) {
     void *c = S.OpenGamepad(id);
     if (!c) return;
     slot[k] = c; slot_id[k] = id;
+    void pad_slot_new(int); pad_slot_new(k);   /* a new pad here: not used yet (pad.c's pause rule) */
     const char *n = S.GetGamepadName(c);
     LOG("pad: SDL: %s is gamepad %d\n", n ? n : "a controller", k + 1);
 }

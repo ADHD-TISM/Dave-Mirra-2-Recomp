@@ -99,7 +99,7 @@ static void prof_dump(void) {
         for (u32 i = 0; i < NC; i++) if (ckeys[i]) fprintf(f, "%llx %u\n", (unsigned long long)(ckeys[i] - base), ccounts[i]);
         fclose(f);
     }
-    LOG("prof: %llu samples written to %s\n", (unsigned long long)total, out);
+    LOG("prof: %llu samples written to %s\n", (unsigned long long)total, log_name(out));
 }
 
 void prof_init(void) {

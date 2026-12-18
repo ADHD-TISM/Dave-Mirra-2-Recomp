@@ -321,7 +321,7 @@ void spu2_update(void) {
         u32 fr = (u16)l | ((u32)(u16)r << 16);
         u32 w = wr;
         extern volatile int g_fast_forward;   /* kernel.c: Tab held: silence (sound at 4x is noise, and would fill the ring) */
-        if (!g_fast_forward && w - __atomic_load_n(&rd, __ATOMIC_ACQUIRE) < RING) { ring[w & (RING - 1)] = fr; __atomic_store_n(&wr, w + 1, __ATOMIC_RELEASE); }   /* the frame before the count */
+        if (!__atomic_load_n(&g_fast_forward, __ATOMIC_RELAXED) && w - __atomic_load_n(&rd, __ATOMIC_ACQUIRE) < RING) { ring[w & (RING - 1)] = fr; __atomic_store_n(&wr, w + 1, __ATOMIC_RELEASE); }   /* the frame before the count */
         if (wav) { fwrite(&fr, 4, 1, wav); wav_frames++; }
         mixed++; n_spu_frames++;
     }
@@ -405,12 +405,13 @@ static DWORD WINAPI audio_thread(void *p) {
         WaitForSingleObject(wev, 5);
         int pending = 0; u32 queued = 0;
         extern volatile int g_fast_forward;   /* fast-forward: drop what is left, so it does not play late after it */
-        if (g_fast_forward) rd = __atomic_load_n(&wr, __ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE))
+            __atomic_store_n(&rd, __atomic_load_n(&wr, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
         for (int k = 0; k < NWBUF; k++) if (!(hdr[k].dwFlags & WHDR_DONE)) { pending++; queued += hdr[k].dwBufferLength / 4; }
         DWORD now = GetTickCount();
         if (pending < prev_pending) progress = now;   /* the device finished a buffer */
         {   extern volatile int g_menu_open;
-            if (g_frame > 120 && !g_menu_open && !g_fast_forward) {
+            if (g_frame > 120 && !g_menu_open && !__atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE)) {
                 u64 q = queued + (__atomic_load_n(&wr, __ATOMIC_ACQUIRE) - rd);
                 __atomic_store_n(&lat_sum, lat_sum + q, __ATOMIC_RELAXED);
                 __atomic_store_n(&lat_n, lat_n + 1, __ATOMIC_RELEASE);
@@ -421,8 +422,10 @@ static DWORD WINAPI audio_thread(void *p) {
         for (int k = 0; k < NWBUF; k++) {
             if (!(hdr[k].dwFlags & WHDR_DONE)) continue;
             if (cap && queued >= queue_cap && pending >= min_play) break;   /* enough queued: wait */
-            if (wfail && wr - rd > 2 * WBUF) rd = wr - 2 * WBUF;   /* refused for a while: no old sound when it returns */
-            u32 avail = wr - rd, n = avail < WBUF ? avail : WBUF, next = rd;
+            /* acquire: the frames below wr are written before it (the mixer's release store) */
+            u32 w = __atomic_load_n(&wr, __ATOMIC_ACQUIRE);
+            if (wfail && w - rd > 2 * WBUF) __atomic_store_n(&rd, w - 2 * WBUF, __ATOMIC_RELEASE);   /* refused for a while: no old sound when it returns */
+            u32 avail = w - rd, n = avail < WBUF ? avail : WBUF, next = rd;
             if (n < MINF) {
                 if (pending >= min_play) break;                /* still playing: wait for more */
                 memset(wbuf[k], 0, MINF * 4); n = 0;           /* about to run dry: a little silence */
@@ -433,10 +436,11 @@ static DWORD WINAPI audio_thread(void *p) {
             } else {
                 /* With vsync on the game runs at 60.00 Hz instead of 59.94, so it
                  * mixes 48048 frames a second for a 48000 device.
-                 * While more than ~64 ms is waiting, skip 1 frame in 256 (inaudible). */
+                 * While more than ~64 ms is waiting, skip 1 frame in 256 (inaudible), never more than
+                 * avail - n in all (src - i = frames skipped so far), so the read stays below wr. */
                 u32 r0 = rd, src = 0, drop = avail > drop_at;
                 for (u32 i = 0; i < n; i++, src++) {
-                    if (drop && i && (i & 255) == 0 && src + 1 < avail) { src++; n_spu_dropped++; }
+                    if (drop && i && (i & 255) == 0 && src - i < avail - n) { src++; n_spu_dropped++; }
                     wbuf[k][i] = ring[(r0 + src) & (RING - 1)];
                 }
                 next = r0 + src;
@@ -451,7 +455,7 @@ static DWORD WINAPI audio_thread(void *p) {
                 break;
             }
             if (wfail) { wfail = 0; LOG("spu2: audio output works again\n"); }
-            rd = next;
+            __atomic_store_n(&rd, next, __ATOMIC_RELEASE);   /* the slots are read before the mixer may reuse them */
             pending++;
         }
         prev_pending = pending;
@@ -461,7 +465,7 @@ static DWORD WINAPI audio_thread(void *p) {
 
 void spu2_init(void) {
     const char *w = getenv("SPU_WAV");
-    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
+    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", log_name(w)); }
     if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
     wev = CreateEventA(NULL, FALSE, FALSE, NULL);
     if (!wave_open()) { LOG("spu2: cannot open audio output\n"); return; }
@@ -480,7 +484,7 @@ static volatile int pull_flush;   /* Android, after a pause: drop the sound mixe
 static u32 pull_unit = WBUF;      /* the device's buffer: Linux sets it from audio_latency (Android keeps WBUF) */
 static void ring_pull(u32 *o, u32 want) {
     extern volatile int g_fast_forward;   /* fast-forward: drop what is left, as after a pause */
-    if (__atomic_load_n(&pull_flush, __ATOMIC_ACQUIRE) || g_fast_forward) {
+    if (__atomic_load_n(&pull_flush, __ATOMIC_ACQUIRE) || __atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE)) {
         pull_flush = 0; primed = 0;
         __atomic_store_n(&rd, __atomic_load_n(&wr, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
     }
@@ -491,10 +495,10 @@ static void ring_pull(u32 *o, u32 want) {
         primed = 1;
     }
     u32 n = avail < want ? avail : want;
-    /* as the waveOut thread: while more than 3 device buffers are waiting, skip 1 frame in 256 */
+    /* as the waveOut thread: while more than 3 device buffers are waiting, skip 1 frame in 256, at most avail - n */
     u32 r0 = rd, src = 0, drop = avail > 3 * pull_unit;
     for (u32 i = 0; i < n; i++, src++) {
-        if (drop && i && (i & 255) == 0 && src + 1 < avail) { src++; n_spu_dropped++; }
+        if (drop && i && (i & 255) == 0 && src - i < avail - n) { src++; n_spu_dropped++; }
         o[i] = ring[(r0 + src) & (RING - 1)];
     }
     __atomic_store_n(&rd, r0 + src, __ATOMIC_RELEASE);   /* the slots are read before the mixer may reuse them */
@@ -582,7 +586,7 @@ void spu2_android_pause(int on) {
 }
 void spu2_init(void) {
     const char *w = getenv("SPU_WAV");
-    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
+    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", log_name(w)); }
     if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
     pthread_mutex_lock(&as_lock); as_open(); pthread_mutex_unlock(&as_lock);
     pthread_t t; pthread_create(&t, NULL, as_watch, NULL);
@@ -592,7 +596,7 @@ void spu2_init(void) {
 static void audio_pull(void *u, Uint8 *out, int len) { (void)u; ring_pull((u32 *)out, (u32)len / 4); }
 void spu2_init(void) {
     const char *w = getenv("SPU_WAV");
-    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", w); }
+    if (w && (wav = fopen(w, "wb"))) { u8 z[44] = { 0 }; fwrite(z, 1, 44, wav); atexit(wav_close); LOG("spu2: writing %s\n", log_name(w)); }
     if (g_no_audio || g_turbo) { LOG("spu2: no audio output (%s)\n", g_turbo ? "--turbo" : "--no-audio"); return; }
     SDL_AudioSpec want = { 0 }, got;
     /* audio_latency: low 512, normal 1024, high 2048 frames per pull (10.7 / 21.3 / 42.7 ms) */

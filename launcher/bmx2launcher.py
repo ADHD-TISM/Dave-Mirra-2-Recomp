@@ -913,10 +913,23 @@ class Image:
         return b"".join(self.sector(lba + i) for i in range((size + 2047) // 2048))[:size]
 
 
-def image_fingerprint(path):
+def _image_id(path):
+    """(the image file, its os.stat, its fingerprint), from one resolve: see image_fingerprint."""
+    def key(p, st):
+        return "%s|%d|%d|%d|%d" % (os.path.abspath(p), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns)
     b = resolve_image(path)
     st = os.stat(b)
-    return "%s|%d|%d" % (os.path.abspath(b), st.st_size, st.st_mtime_ns)
+    fp = key(b, st)
+    if os.path.abspath(path) != os.path.abspath(b):   # a .cue: its own identity too (it names the files)
+        fp = "%s|%s" % (key(path, os.stat(path)), fp)
+    return b, st, fp
+
+
+def image_fingerprint(path):
+    """The image's identity for every cache that depends on its contents (boot file, generated code, Redump
+    check, Android pack): one key, so a changed image is seen by all of them or none. The file's identity and
+    change time are in it too: a same-size copy put in its place with the old time is seen."""
+    return _image_id(path)[2]
 
 
 def identify(C, path):
@@ -953,13 +966,7 @@ def dump_check(C, path):
     size), "modified" (the right size, other contents), or "unchecked" (a .iso or .chd: only a raw .bin can be
     compared). Read once per image (a second or two), then cached. Never stops a build: the boot-file
     check (check_disc) is what refuses another game."""
-    b = resolve_image(path)
-    st = os.stat(b)
-    # the file's identity and change time too: a same-size copy put in its place with the old time is seen
-    fp = "%s|%d|%d|%d|%d" % (os.path.abspath(b), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns)
-    if os.path.abspath(path) != os.path.abspath(b):   # a .cue: its own path and version too (it decides "unchecked")
-        cs = os.stat(path)
-        fp = "%s|%d|%d|%s" % (os.path.abspath(path), cs.st_size, cs.st_mtime_ns, fp)
+    b, st, fp = _image_id(path)   # the same key as the generated code's (regen_key); one resolve for file and key
     table = C.get("dumpcheck")
     cached = table.get(fp) if isinstance(table, dict) else None
     if not (isinstance(cached, list) and len(cached) == 2 and all(isinstance(x, str) for x in cached)):
@@ -1069,6 +1076,12 @@ def gen_inputs(P):
            ([icon_tool(P)] if icon_tool(P) else [])
 
 
+def disc_content_key(read):
+    """The game files the code is translated from (the program and the IOP modules), read with read(name): the
+    same game in another place or under another time gives the same key."""
+    return key_of("disc1", *[read(n) for n in [GAME_EXE] + [f for f, _n, _a in IOP_MODULES]])
+
+
 def regen_key(P, disc):
     return key_of("gen1", image_fingerprint(disc), *[file_bytes(p) for p in gen_inputs(P)])
 
@@ -1077,6 +1090,7 @@ def generated_ok(P, C, disc):
     try:
         return (bool(disc) and project_ok(P) and C.get("regen_key") == regen_key(P, disc)
                 and os.path.isfile(os.path.join(P.gen, "table.c"))
+                and os.path.isfile(os.path.join(P.discfiles, GAME_EXE))   # the game's ELF from that image (the install takes it)
                 and os.path.isfile(os.path.join(P.gen_vu, "vu1_rec.h"))
                 and (not icon_tool(P) or os.path.isfile(os.path.join(P.gen, "bmx2.ico")))
                 and all(os.path.isfile(os.path.join(P.gen_iop, "iop_%s.c" % n)) for _f, n, _a in IOP_MODULES))
@@ -1129,9 +1143,11 @@ def generate(P, C, disc, log):
         raise Fail("the project is missing (download)")
     check_disc(C, disc)
     key = regen_key(P, disc)
+    fp0 = image_fingerprint(disc)   # the image the files below are read from; checked again at the end
     py = P.tool_python
     tools = os.path.join(P.project, "tools")
     C.set("regen_key", None)
+    C.set("gen_image", None)       # what the code in gen/ is from (compile_game hands it to the built game)
     for d in (P.discfiles, P.gen, P.gen_iop, P.gen_vu):
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
@@ -1161,7 +1177,10 @@ def generate(P, C, disc, log):
     log("translating the VU1 microcode")
     snaps = build_vu_snapshots(P, P.discfiles, log)
     run([py, "-I", os.path.join(tools, "recomp_vu.py"), os.path.join(P.gen_vu, "vu1_rec.h")] + snaps, log, cwd=P.project)
-    C.set("regen_key", key)
+    if image_fingerprint(disc) != fp0:   # replaced while it was being read and translated: the record would mix two
+        raise Fail("the disc image changed while the game was being set up: run the setup step again (prepare)")
+    C.set("gen_image", [fp0, disc_content_key(lambda n: file_bytes(os.path.join(P.discfiles, n)))])
+    C.set("regen_key", key)   # last: a stop before it leaves the code not up to date, so no install without a record
     log("code translated")
 
 
@@ -1253,10 +1272,27 @@ def build_key(P):
 
 def built_ok(P, C):
     try:
-        return (os.path.isfile(P.exe) and os.path.isfile(os.path.join(P.game, GAME_EXE))
+        return (C.get("exe_image") != ["building", ""]   # a swap stopped half-way: built again, never trusted
+                and os.path.isfile(P.exe) and os.path.isfile(os.path.join(P.game, GAME_EXE))
                 and os.path.isdir(P.gen) and C.get("build_key") == build_key(P))
     except OSError:
         return False
+
+
+def adopt_generated_image(P, C, log):
+    """The built game is up to date with the generated code: it is then from the image that code was made from
+    (gen_image), once its ELF (the game's data too, not only its code) is that image's. Every "up to date" path
+    comes here (compile_game, prepare's "Already built"), so a retry after a stop is never left half done."""
+    if not C.get("gen_image") or C.get("exe_image") == C.get("gen_image"):
+        return
+    new, elf = os.path.join(P.discfiles, GAME_EXE), os.path.join(P.game, GAME_EXE)
+    if not os.path.isfile(new):   # gone since the code was made: no record (play refuses a new image; setup makes it again)
+        return
+    if file_bytes(new) != file_bytes(elf):
+        shutil.copyfile(new, elf + ".new")
+        os.replace(elf + ".new", elf)
+        log("game data updated from the disc image (%s)" % GAME_EXE)
+    C.set("exe_image", C.get("gen_image"))
 
 
 def compile_game(P, C, log, progress=None):
@@ -1264,6 +1300,7 @@ def compile_game(P, C, log, progress=None):
         raise Fail("the build tools are not downloaded yet (download)")
     if built_ok(P, C):
         log("game is up to date")
+        adopt_generated_image(P, C, log)
         return
     bk = build_key(P)     # taken before compiling: what this build is made from (compiler and sources)
     src, hdr = _sources(P)
@@ -1356,13 +1393,20 @@ def compile_game(P, C, log, progress=None):
             except OSError:
                 pass
         raise Fail("cannot copy %s into %s (%s): the game is unchanged" % (GAME_EXE, P.game, e))
+    # while the game files are being swapped the install matches no image: play refuses it until both are in
+    # place and the record below names the new image (a stop half-way leaves it refused, not mixed)
+    C.set("exe_image", ["building", ""])
     try:
         os.replace(tmp, P.exe)
     except OSError:
         os.remove(tmp)
         os.remove(elf + ".new")
         raise Fail("%s is in use: close the game and build again" % EXE_FILE)
-    os.replace(elf + ".new", elf)
+    try:
+        os.replace(elf + ".new", elf)
+    except OSError as e:
+        raise Fail("cannot put %s into %s (%s): run the setup step again" % (GAME_EXE, P.game, e))
+    C.set("exe_image", C.get("gen_image"))   # the image the installed game is from: before build_key (built_ok trusts it)
     C.set("build_chd", any(os.path.basename(p) == "libchdr_all.c" for p in src))   # before build_key: built_ok trusts it
     C.set("build_watch", _source_watches(src))     # the game can close itself when this program ends (play)
     # the version this build is made from (play: BMX2_VERSION); a developer's own project folder is "local",
@@ -1610,6 +1654,28 @@ def play(P, C, log, wait=False, extra=()):
     image = resolve_image(disc)
     if is_chd(image) and not C.get("build_chd"):     # a build from v0.2.0 or older reads a .chd as raw sectors
         raise Fail("this build of the game cannot read .chd images: run the setup step again (prepare)")
+    # the installed game is from this image: one replaced in place (even with the old size and time) would run
+    # code translated from the old one (play and run both come here). The fingerprint is the quick check; when
+    # it differs (another place, a copy, a touched file) the game files are compared, so the same game is fine.
+    # A build from before this was recorded (exe_image missing, v1.0.5 and older) is not checked.
+    # Play writes nothing to the settings here (a setup step in another process may be writing them).
+    rec = C.get("exe_image")
+    if isinstance(rec, list) and len(rec) == 2 and rec[0] != image_fingerprint(disc):
+        im = None
+        try:
+            im = Image(disc)
+            same = disc_content_key(im.read) == rec[1]
+        except ChdFail:
+            raise           # the CHD helper failed: its own message, not "another disc"
+        except Fail:
+            same = False
+        finally:
+            if im:
+                im.close()
+        if not same:
+            raise Fail("the installed game was built from another disc image: run the setup step again (prepare)")
+    if any(a == "--image" or a.startswith("--image=") for a in extra):
+        raise Fail("run: the disc image is the one chosen with --disc, not --image")   # the game takes the last one
     args = [P.exe, "--image", os.path.abspath(image)] + list(extra) + [P.game]
     for n in range(KEEP_LOGS - 1, 0, -1):   # keep the logs of the last 10 runs: bmx2.log, bmx2.1.log .. bmx2.9.log
         older = os.path.join(P.game, "bmx2.%d.log" % n)
@@ -1917,6 +1983,7 @@ def prepare(P, C, accept, log, android=False):
                 log("Android game file not made: %s" % e)
                 say(0.99, "The Android game file was not made (see the log); the PC game is ready")
     if generated_ok(P, C, disc) and built_ok(P, C):
+        adopt_generated_image(P, C, log)   # a stop after the code was made but before the game took its image
         log_dump_check(C, disc, log)   # an image replaced in place is still compared (cached when unchanged)
         ensure_sdl(P, accept, log)
         android_pack()

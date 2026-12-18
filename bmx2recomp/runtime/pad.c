@@ -81,6 +81,16 @@ static void slot_seen(DWORD idx, int present) {   /* always logged: player repor
     if (present) active_seen[idx] = 0;   /* a pad (maybe another one) in this slot: not used yet */
     LOG("pad: gamepad slot %lu: pad %s at frame %llu\n", (unsigned long)idx, present ? "connected" : "gone", (unsigned long long)g_frame);
 }
+/* sdlpad_win.c / plat_sdl.c: SDL opened a pad in slot k. A pad that took a removed pad's slot within one
+   read (no empty read between, so slot_seen saw no change) must not inherit that pad's last use */
+static unsigned char claimed[4], was_up[4], settle[4];   /* pad_menu_buttons: free slots that claimed a player */
+static int menu_claim[2] = { -1, -1 };   /* a slot whose pad claimed this missing player in the paused menu: taken at Resume */
+void pad_slot_new(int k) {   /* also no claim from the pad that was there: the new one claims with its own press */
+    if (k < 0 || k > 3) return;
+    active_seen[k] = 0;
+    if (claimed[k]) for (int p = 0; p < 2; p++) if (menu_claim[p] == k) menu_claim[p] = -1;
+    claimed[k] = was_up[k] = settle[k] = 0;
+}
 /* PAD_UNPLUG_TEST=<frame>[,<frame>] (tests, as PAD_SCRIPT; read once): instead of the real pads, slot 0
    holds a resting pad until the first frame and again from the second, and slots 1-3 are empty */
 static int ut_on = -1; static u64 ut_gone, ut_back;
@@ -111,7 +121,7 @@ static int pad_active(const xi_state *x) {
 }
 /* menu.c, when the menu closes: the game's frames did not advance while it was open, so a slot that
    went empty before it would wait out its retry delay after Resume; read every slot again now */
-void pad_menu_closed(void) { for (int i = 0; i < 4; i++) retry_at[i] = 0; }   /* misses kept: an empty slot
+void pad_menu_closed(void) { for (int i = 0; i < 4; i++) { retry_at[i] = 0; claimed[i] = was_up[i] = settle[i] = 0; } }   /* misses kept: an empty slot
                                                                                is read once, not 3 times on one frame */
 static int xi_read(DWORD idx, xi_state *x) {
     if (!xi_tried) xi_load();
@@ -176,7 +186,6 @@ static void xi_load(void) {
 
 /* the XInput slot that is this player's pad, or -1 (set by scan_pads) */
 static int cur_slot[2] = { -1, -1 };
-static int last_slot0;                   /* player 1's last pad slot: the pause menu probes it */
 static int player_slot(int port) { return g_cfg.gamepad ? cur_slot[port] : -1; }
 
 /* once per vblank: read every slot, then give each player a pad. A player keeps its
@@ -197,17 +206,16 @@ static void scan_pads(void) {
         if (cfg != cfg_was) { cfg_was = cfg; cur_slot[0] = cur_slot[1] = -1; }
     }
     for (int p = 0; p < 2; p++) {
-        if (!want[p]) cur_slot[p] = -1;
+        if (!want[p]) cur_slot[p] = menu_claim[p] = -1;   /* no pad wanted: a claim from the menu does not stay */
         else if (cur_slot[p] < 0 || !xi_present[cur_slot[p]]) cur_slot[p] = -1;
     }
     static int lost[2] = { -1, -1 };   /* the slot of a pad whose loss paused the game: preferred when it is back */
     for (int p = 0; p < 2; p++)
         if (want[p] && cur_slot[p] < 0) {
-            int l = lost[p];
+            int l = menu_claim[p] >= 0 ? menu_claim[p] : lost[p];   /* the pad that claimed it in the menu, else its old slot */
             cur_slot[p] = l >= 0 && xi_present[l] && l != cur_slot[!p] ? l : first_pad(cur_slot[!p]);
-            if (cur_slot[p] >= 0) lost[p] = -1;
+            if (cur_slot[p] >= 0) lost[p] = menu_claim[p] = -1;
         }
-    if (cur_slot[0] >= 0) last_slot0 = cur_slot[0];
     static int was[2] = { -2, -2 };
     for (int p = 0; p < 2; p++) {
         int s = cur_slot[p];
@@ -226,7 +234,6 @@ static void scan_pads(void) {
             /* no spare takes over during the pause: the menu then looks for the lost pad (it may come
                back in another slot), and the next pick prefers its slot */
             lost[p] = was[p]; cur_slot[p] = s = -1;
-            if (!p) last_slot0 = was[p];
         }
         was[p] = s;
         if (s >= 0) LOG("pad: player %d uses the pad in gamepad slot %d\n", p + 1, s);
@@ -264,44 +271,60 @@ int pad_menu_buttons(void) {
 #ifdef _WIN32
     plat_sdlpad_pump();   /* paused: pad_vsync does not run, so the SDL pads are read here */
 #endif
-    int slot[2] = { -1, -1 };
     /* only slots pad_vsync found a pad in (it keeps the miss count); while the
        game is paused g_frame stands still, so an empty slot is tried once a
        second by the clock instead */
     static DWORD retry_at[4]; static unsigned char waiting[4]; DWORD t = GetTickCount(); int b = 0;
-    static int next = -1; int probing = 0;   /* the slot the paused menu probes for player 1 */
+    int want[4] = { 0, 0, 0, 0 };   /* the slots read this time */
+    int s0 = -1, s1 = -1, claim_for = -1;
     if (g_cfg.gamepad) {
-        slot[0] = player_slot(0); slot[1] = player_slot(1);
-        /* paused with no pad for player 1 (it dropped out before the pause; pad_vsync
-           does not run while paused): probe the slots player 2 does not use in turn,
-           player 1's last slot first, each at most once a second, so a pad turned back
-           on can still work the menu, also when it comes back in another slot */
-        /* (also with player 1 on the keyboard and player 2 off: no pad would work the menu otherwise) */
-        if (g_menu_open && slot[0] < 0 && (g_cfg.pad1 || slot[1] < 0)) {
-            if (next < 0) next = last_slot0 >= 0 ? last_slot0 : 0;
-            for (int n = 0; n < 4; n++) {
-                int c = (next + n) & 3;
-                if (c == slot[1] || (waiting[c] && (int)(t - retry_at[c]) < 0)) continue;
-                slot[0] = c; next = c; probing = 1;   /* stays on a slot that answers; moves on when it fails (below) */
-                break;
-            }
-        }
+        s0 = player_slot(0); s1 = player_slot(1);
+        if (s0 >= 0) want[s0] = 1;
+        if (s1 >= 0) want[s1] = 1;
+        /* paused with no pad for a player (it dropped out before the pause; pad_vsync does not
+           run while paused): every slot no player uses is read too, each empty one at most once
+           a second, so a pad turned back on can work the menu in whatever slot it comes back,
+           also when an idle spare pad answers in another slot (its buttons are merged, not chosen
+           over the returning pad). Player 1: also with player 1 on the keyboard and player 2 off
+           (no pad would work the menu otherwise). Player 2: when player 2 is on a gamepad. */
+        /* A pad in such a free slot (the returning pad, or a spare) drives the menu only after it claims the
+           missing player with a fresh press (a button pressed after a read with none down): that press only
+           claims (the buttons count again once all are up), and Resume gives the player that pad. So an idle
+           spare, or one someone holds, cannot close the menu, change settings or confirm Exit by itself. */
+        int need0 = s0 < 0 && (g_cfg.pad1 || s1 < 0), need1 = s1 < 0 && g_cfg.pad2;
+        if (g_menu_open && (need0 || need1))
+            for (int c = 0; c < 4; c++) want[c] = 1;
+        claim_for = need0 && menu_claim[0] < 0 ? 0 : need1 && menu_claim[1] < 0 ? 1 : -1;
     }
-    else if (g_menu_open) slot[0] = 0;
-    for (int k = 0; k < 2; k++) {
-        int s = slot[k];
-        if (s < 0 || (k && s == slot[0])) continue;
+    else if (g_menu_open) want[0] = 1;
+    for (int s = 0; s < 4; s++) {
+        if (!want[s]) continue;
         /* paused: a slot whose read failed waits a second (the difference is only taken
            while waiting, 1 s from the failure, so the 49.7-day tick wrap cannot block it) */
         if (g_menu_open ? waiting[s] && (int)(t - retry_at[s]) < 0 : !xi_present[s]) continue;
         xi_state x;
         if (pad_get((DWORD)s, &x) == 0) {
-            b |= x.g.buttons; waiting[s] = 0;
-            if ((x.g.buttons & 0x0030) == 0x0030) b |= PAD_MENU_CHORD;   /* Start + Back */
+            u16 bt = x.g.buttons; waiting[s] = 0;
+            if (g_cfg.gamepad && s != s0 && s != s1 && !claimed[s]) {   /* a free slot: claims first */
+                if (bt && was_up[s] && claim_for >= 0) {
+                    claimed[s] = settle[s] = 1; menu_claim[claim_for] = s;
+                    LOG("pad: the pad in gamepad slot %d claims player %d (paused menu)\n", s, claim_for + 1);
+                    claim_for = claim_for == 0 && g_cfg.pad2 && s1 < 0 && menu_claim[1] < 0 ? 1 : -1;
+                }
+                was_up[s] = bt == 0;
+                continue;
+            }
+            if (settle[s]) { if (bt) continue; settle[s] = 0; }   /* the claiming press is not a menu press */
+            b |= bt;
+            if ((bt & 0x0030) == 0x0030) b |= PAD_MENU_CHORD;   /* Start + Back */
         }
-        else { waiting[s] = 1; retry_at[s] = t + 1000; }
+        else {
+            waiting[s] = 1; retry_at[s] = t + 1000;
+            if (claimed[s])   /* the claiming pad went away: its player can be claimed again (by it or another pad) */
+                for (int p = 0; p < 2; p++) if (menu_claim[p] == s) menu_claim[p] = -1;
+            claimed[s] = was_up[s] = settle[s] = 0;
+        }
     }
-    if (probing && waiting[slot[0]]) next = (slot[0] + 1) & 3;   /* no pad there: the next slot next time */
     return b;
 }
 void pad_rumble_stop(void) { rumble_stop_all(); }

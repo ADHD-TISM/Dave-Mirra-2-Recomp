@@ -215,8 +215,8 @@ int menu_save_pending(void);
 /* Reset settings: every setting in this menu back to its default (the launcher's), except
    Fullscreen (switching the window while paused would surprise; F11 changes it). Saved on close. */
 static void reset_defaults(void) {
-    g_cfg.widescreen = 0; g_cfg.stretch = 0; g_cfg.filter = FILTER_SMOOTH;
-    if (!g_cfg.vsync) { g_cfg.vsync = 1; gsgl_recheck_vsync(); }
+    g_cfg.widescreen = 0; g_cfg.stretch = 0; __atomic_store_n(&g_cfg.filter, FILTER_SMOOTH, __ATOMIC_RELEASE);   /* the presenting thread reads it */
+    if (!g_cfg.vsync) { __atomic_store_n(&g_cfg.vsync, 1, __ATOMIC_RELEASE); gsgl_recheck_vsync(); }   /* the presenting thread reads it */
     if (gsgl_scale_setting() != 2) gsgl_request_scale(2);
     g_cfg.monitor[0] = 0; g_spu_volume = 100;
     g_cfg.pad1 = 1; g_cfg.pad2 = 1; g_cfg.rumble = 1; g_cfg.deadzone = -1;
@@ -410,9 +410,9 @@ static void change(int i, int dir) {
     switch (i) {
     case IT_WIDE: g_cfg.widescreen = !g_cfg.widescreen; break;
     case IT_ASPECT: g_cfg.stretch = !g_cfg.stretch; break;
-    case IT_FILTER: g_cfg.filter = (g_cfg.filter + dir + FILTER_N) % FILTER_N; break;
+    case IT_FILTER: __atomic_store_n(&g_cfg.filter, (g_cfg.filter + dir + FILTER_N) % FILTER_N, __ATOMIC_RELEASE); break;
     case IT_FULL: gsgl_set_fullscreen(!gsgl_is_fullscreen()); break;
-    case IT_VSYNC: g_cfg.vsync = !g_cfg.vsync; gsgl_recheck_vsync(); break;
+    case IT_VSYNC: __atomic_store_n(&g_cfg.vsync, !g_cfg.vsync, __ATOMIC_RELEASE); gsgl_recheck_vsync(); break;
     case IT_SCALE: {   /* 1x .. 8x, then Match window (position 9) */
         int top = gsgl_scale_max() + 1;      /* Match window comes after the GPU's highest scale */
         int s = gsgl_scale_setting();

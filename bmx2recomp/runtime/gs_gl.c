@@ -412,7 +412,7 @@ int gsgl_window_shown(void) { return wnd && shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
 void gsgl_set_fullscreen(int on) { if (wnd && shown) set_fullscreen(wnd, on); }
 static volatile int vsync_recheck;
-void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
+void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return wnd && shown && GetForegroundWindow() == wnd; }
 
 void gsgl_pump(void) {
@@ -468,7 +468,7 @@ static void surf_service(void) {   /* the context's thread */
         EGLSurface s = eglCreateWindowSurface(egl_dpy, egl_cfg, w, NULL);
         if (s && eglMakeCurrent(egl_dpy, s, s, egl_ctx)) egl_surf = s;
         else { LOG("gs: cannot draw on the new surface (EGL error %x)\n", eglGetError()); if (s) eglDestroySurface(egl_dpy, s); eglMakeCurrent(egl_dpy, egl_pbuf, egl_pbuf, egl_ctx); }
-        vsync_interval = -1; vsync_recheck = 1;   /* the swap interval belongs to the surface */
+        vsync_interval = -1; __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE);   /* the swap interval belongs to the surface */
     }
     LOG("gs: %s at frame %llu\n", egl_surf != egl_pbuf ? "drawing on the new surface" : "no surface: drawing off screen", (unsigned long long)g_frame);
     pthread_mutex_lock(&surf_lock);
@@ -500,7 +500,7 @@ int gsgl_clipboard_set(const char *utf8) { (void)utf8; return 0; }   /* Android:
 int gsgl_window_shown(void) { return shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
 void gsgl_set_fullscreen(int on) { (void)on; }
-void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
+void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return shown; }
 static void client_size(int *w, int *h) { EGLint a = 0, b = 0; eglQuerySurface(egl_dpy, egl_surf, EGL_WIDTH, &a); eglQuerySurface(egl_dpy, egl_surf, EGL_HEIGHT, &b); *w = a; *h = b; }
 static void swap_now(void) { if (egl_surf != egl_pbuf) eglSwapBuffers(egl_dpy, egl_surf); }
@@ -618,7 +618,7 @@ int gsgl_window_shown(void) { return win && shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
 void gsgl_set_fullscreen(int on) { if (win && shown) set_fullscreen(on); }
 static volatile int vsync_recheck;
-void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
+void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return win && shown && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS); }
 static void client_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
 static void swap_now(void) { SDL_GL_SwapWindow(win); }
@@ -848,6 +848,19 @@ static GLuint new_tex(int w, int h, GLenum ifmt, GLenum fmt, GLenum type) {
     return t;
 }
 
+static void scale_fallback(void);   /* below: a GPU allocation failed, the next present drops to a lower scale */
+static int oom_test;                /* GS_OOM_TEST=<scale> (read at start): making or growing a target fails at that scale or above */
+/* new_tex, or 0 when the GPU could not make it (out of graphics memory) */
+static GLuint new_tex_try(int w, int h, GLenum ifmt, GLenum fmt, GLenum type, int hook) {
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}   /* earlier errors are not this one's */
+    GLuint t = new_tex(w, h, ifmt, fmt, type);
+    if (glGetError() == GL_NO_ERROR && !(hook && oom_test && S >= oom_test)) return t;
+    glDeleteTextures(1, &t);
+    return 0;
+}
+/* render targets (GS_OOM_TEST makes these fail) */
+static GLuint new_tex_checked(int w, int h, GLenum ifmt, GLenum fmt, GLenum type) { return new_tex_try(w, h, ifmt, fmt, type, 1); }
+
 /* a scratch RGBA texture at least w x h, for uploads and the display fallback */
 static GLuint stage_tex; static int stage_w, stage_h;
 static void stage_ensure(int w, int h) {
@@ -858,14 +871,25 @@ static void stage_ensure(int w, int h) {
 }
 /* a 1x FBO for reading targets back */
 static GLuint rd_tex, rd_fbo; static int rd_w, rd_h;
-static void rd_ensure(int w, int h) {
-    if (w <= rd_w && h <= rd_h) return;
+/* 0 when the GPU could not make it (out of graphics memory): no size is kept then, so the next call tries again */
+static int rd_ensure(int w, int h) {
+    if (rd_tex && w <= rd_w && h <= rd_h) return 1;
     if (rd_tex) glDeleteTextures(1, &rd_tex);
     if (!rd_fbo) glGenFramebuffers(1, &rd_fbo);
-    rd_w = w > rd_w ? w : rd_w; rd_h = h > rd_h ? h : rd_h;
-    rd_tex = new_tex(rd_w, rd_h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
-    glBindFramebuffer(GL_FRAMEBUFFER, rd_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rd_tex, 0);
+    if (!rd_fbo) { rd_w = rd_h = 0; return 0; }   /* never framebuffer 0: that is the window */
+    int nw = w > rd_w ? w : rd_w, nh = h > rd_h ? h : rd_h;
+    rd_tex = new_tex_try(nw, nh, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+    if (rd_tex) {
+        glBindFramebuffer(GL_FRAMEBUFFER, rd_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rd_tex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            glDeleteTextures(1, &rd_tex); rd_tex = 0;
+        }
+    }
+    if (!rd_tex) { rd_w = rd_h = 0; return 0; }
+    rd_w = nw; rd_h = nh;
+    return 1;
 }
 
 /* ---- page generations (texture cache invalidation) ------------------------ */
@@ -979,12 +1003,17 @@ static void target_upload(target *t, u32 x0, u32 y0, u32 w, u32 h) {
     free(pix);
 }
 
-/* read target rows [y0, y0+h) at 1x into rgba (w = t->w) */
-static void target_read(target *t, u32 x0, u32 y0, u32 w, u32 h, u32 *out) {
+/* read target rows [y0, y0+h) at 1x into rgba (w = t->w); 0 when it could not (no graphics memory for the
+   1x copy): out (if any) is then zeros, and nothing may treat them as the drawing */
+static int target_read(target *t, u32 x0, u32 y0, u32 w, u32 h, u32 *out) {
     if (S == 1) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
     } else {
-        rd_ensure(w, h);
+        if (!rd_ensure(w, h)) {
+            static int n; if (n++ < 4) LOG("gs: no graphics memory to read target %x back at %dx\n", t->fbp, S);
+            if (out) memset(out, 0, (size_t)w * h * 4);
+            return 0;
+        }
         glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rd_fbo);
         glDisable(GL_SCISSOR_TEST);
@@ -994,6 +1023,7 @@ static void target_read(target *t, u32 x0, u32 y0, u32 w, u32 h, u32 *out) {
     }
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    return 1;
 }
 
 static u64 n_downloads, n_dl_rows, n_targets_made;
@@ -1012,7 +1042,7 @@ static void target_download_rows(target *t, u32 pr0, u32 pr1) {
         if (y1 > t->hmax) y1 = t->hmax;
         u32 h = y1 - y0;
         u32 *pix = malloc((size_t)w * h * 4);
-        target_read(t, 0, y0, w, h, pix);
+        if (!pix || !target_read(t, 0, y0, w, h, pix)) { free(pix); r = r2; continue; }   /* not read: the rows stay drawn-on (dirty), memory keeps its old pixels */
         for (u32 y = 0; y < h; y++) {
             const u32 *row = pix + (size_t)y * w;
             if (!s16) gs_write_row32(t->psm, t->fbp, t->fbw, y0 + y, w, row);
@@ -1064,6 +1094,8 @@ static u32 round_rows(u32 psm, u32 y) {
     return y > TH ? TH : y;
 }
 
+static u64 n_lost_oom;   /* draws lost for want of graphics memory (target_create returned 0) */
+/* a new target, or 0 when the GPU could not make it (out of graphics memory) */
 static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
     target *t = 0;
     for (int i = 0; i < NT; i++) if (!tg[i].used) { t = &tg[i]; break; }
@@ -1076,11 +1108,20 @@ static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
     }
     u32 b0, b1; t_range(t, &b0, &b1);
     evict_overlapping(t, b0, b1);
-    t->tex = new_tex(t->w * S, t->ah * S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    t->tex = new_tex_checked(t->w * S, t->ah * S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
     glGenFramebuffers(1, &t->fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) LOG("gs: target FBO incomplete\n");
+    if (t->tex) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
+    if (!t->tex || !t->fbo || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {   /* fbo 0 = the window */
+        /* out of graphics memory (after a scale change too: apply_scale freed the old targets first): the target
+           is never published (freed at once, nothing downloaded: it holds no drawing); this draw is lost and
+           the next present drops to a lower scale, where the next draw makes it again.
+           shortcut: at 1x nothing is lower, so draws there keep being lost; nothing can be done without memory */
+        static int n; if (n++ < 4) LOG("gs: target %x incomplete at %dx (no graphics memory?)\n", fbp, S);
+        target_free(t);
+        scale_fallback();
+        return 0;
+    }
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
     target_upload(t, 0, 0, t->w, t->hmax);
@@ -1115,25 +1156,43 @@ static void copy_tex(GLuint from, GLuint to, int w, int h, int depth) {
 
 /* a taller texture for t (rows up to `rows`), its drawing kept. The depth buffer
    attached is taken off: a shorter attachment would cut the drawing area, and
-   depth_for grows it and puts it back when a draw needs it. */
-static void target_realloc(target *t, u32 rows) {
+   depth_for grows it and puts it back when a draw needs it.
+   Returns 0 when the GPU could not make the taller texture: t keeps its old one (its drawing is not
+   lost) and the next present drops to a lower scale (scale_fallback). */
+static int target_realloc(target *t, u32 rows) {
     u32 ah = alloc_rows(rows);
-    if (ah <= t->ah) return;
-    GLuint nt = new_tex(t->w * S, ah * S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
-    copy_tex(t->tex, nt, t->w * S, t->ah * S, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, nt, 0);
+    if (ah <= t->ah) return 1;
+    GLuint nt = new_tex_checked(t->w * S, ah * S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    if (nt) {
+        copy_tex(t->tex, nt, t->w * S, t->ah * S, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, nt, 0);
+        if (glGetError() != GL_NO_ERROR || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);   /* the old one back */
+            glDeleteTextures(1, &nt);
+            nt = 0;
+        }
+    }
+    if (!nt) {
+        /* shortcut: this frame's draws past the old rows are clipped and the present shows the old rows
+           only, until the next present lowers the scale; at 1x nothing is lower, so it stays so. Out of
+           graphics memory at 1x cannot be helped here; replay the batch if a lower-scale retry is ever needed. */
+        static int n; if (n++ < 4) LOG("gs: no graphics memory to grow target %x to %u rows at %dx\n", t->fbp, ah, S);
+        scale_fallback();
+        return 0;
+    }
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
     t->ztex = 0; t->zbp = 0;
     glDeleteTextures(1, &t->tex);
     if (g_log_gs) LOG("gs: target %x grows to %u rows\n", t->fbp, ah);
     t->tex = nt; t->ah = ah;
+    return 1;
 }
 
 static void target_grow(target *t, u32 rows) {
     rows = round_rows(t->psm, rows);
     if (rows <= t->hmax) return;
-    target_realloc(t, rows);
+    if (!target_realloc(t, rows)) return;   /* kept as it was; the next present lowers the scale */
     u32 b0, b1; gs_rect_blocks(t->psm, t->fbp, t->fbw, 0, t->hmax, t->w, rows - t->hmax, &b0, &b1);
     evict_overlapping(t, b0, b1);
     target_upload(t, 0, t->hmax, t->w, rows - t->hmax);
@@ -1611,6 +1670,7 @@ void gsgl_flush(void) {
     target *t = find_target(st.fbp, st.fbw, st.fpsm, &yoff);
     if (!t) t = target_create(st.fbp, st.fbw, st.fpsm, rows);
     else if (yoff + rows > t->hmax) target_grow(t, yoff + rows);
+    if (!t) { n_lost_oom++; return; }   /* no graphics memory for its target (target_create): the draw is lost */
 
     u64 tc0 = __rdtsc();
     /* texture */
@@ -1646,8 +1706,10 @@ void gsgl_flush(void) {
     if (st.tme) {
         u32 tyoff = 0;
         target *src = is_color_psm(st.tpsm) ? find_target(st.tbp, st.tbw, st.tpsm, &tyoff) : 0;
+        /* rows the texture can reach: held, as the full 1024 rows were. No memory for them: the drawing goes
+           back to GS memory and the texture is read from there (the path for textures that are no target) */
+        if (src && !target_realloc(src, tyoff + (1u << st.th))) { target_download(src); src = 0; }
         if (src) {
-            target_realloc(src, tyoff + (1u << st.th));   /* rows the texture can reach: held, as the full 1024 rows were */
             tex = src->tex; tmx = tmy = (float)S; toy = (float)(tyoff * S);
             rt24 = st.tpsm == PSMCT24;
             if (src == t) {   /* sampling the target being drawn: work from a copy */
@@ -1886,7 +1948,7 @@ static void async_issue(target *t) {
     if (!t->cap[k].pbo) glGenBuffers(1, &t->cap[k].pbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, t->cap[k].pbo);
     if (t->cap[k].bytes < bytes) { glBufferData(GL_PIXEL_PACK_BUFFER, bytes, NULL, GL_STREAM_READ); t->cap[k].bytes = bytes; }
-    target_read(t, 0, y0, t->w, y1 - y0, (u32 *)0);
+    if (!target_read(t, 0, y0, t->w, y1 - y0, (u32 *)0)) { glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); return; }   /* not read: no capture (rows stay wanted) */
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     t->cap[k].rows = t->want_rows; t->cap[k].y0 = y0; t->cap[k].h = y1 - y0; t->cap[k].pending = 1; t->cap[k].frame = g_frame;
     t->want_rows = 0;
@@ -1949,7 +2011,7 @@ static void sync_for_texture(u32 b0, u32 b1) {
         for (u32 r = r0; r < r1 && r < 32; r++) {
             if (t->synced_rows & (1u << r)) { if (!(t->clean & (1u << r))) n_sync_skipped++; continue; }
             target_download_rows(t, r, r + 1);
-            t->synced_rows |= 1u << r;
+            if ((t->clean & (1u << r)) || !t->dirty) t->synced_rows |= 1u << r;   /* not read back (no memory): tried again */
         }
     }
 }
@@ -1962,7 +2024,11 @@ void gsgl_vram_written(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h) {
         target *t = &tg[i];
         if (!t->used || !overlaps(t, b0, b1)) continue;
         if (t->fbw == bw && compat(t->psm, psm)) {
-            if (bp == t->fbp) { target_realloc(t, y + h); target_upload(t, x, y, w, h); }
+            if (bp == t->fbp) {
+                /* no memory to grow: upload the rows the target holds; the rest stay in GS memory */
+                if (!target_realloc(t, y + h)) h = y < t->ah ? t->ah - y : 0;
+                if (h) target_upload(t, x, y, w, h);
+            }
             else {
                 u32 row = 32 * ppr_of(bw), ph = page_h(t->psm);
                 u32 r0 = b0 > t->fbp ? (b0 - t->fbp) / row * ph : 0, r1 = (b1 - t->fbp) / row * ph + ph;
@@ -2067,18 +2133,25 @@ void gsgl_present_rect(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h
 }
 /* The highest scale this GPU's textures allow (read once in gsgl_init): a target is up to
  * 2048 GS pixels wide (FBW 32) and 1024 tall. */
-static volatile int scale_max = SMAX;   /* read by the menu (EE thread) */
-int gsgl_scale_max(void) { return scale_max; }
+static int scale_max = SMAX;   /* atomic: lowered by this thread (GPU limit, scale_fallback), read by the menu (EE thread) */
+int gsgl_scale_max(void) { return __atomic_load_n(&scale_max, __ATOMIC_ACQUIRE); }
 static void scale_limits(void) {
     GLint mt = 0, vp[2] = { 0, 0 };
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &mt); glGetIntegerv(GL_MAX_VIEWPORT_DIMS, vp);
     if (vp[0] && vp[0] < mt) mt = vp[0];
     if (vp[1] && vp[1] < mt) mt = vp[1];
     int m = mt / 2048;
-    scale_max = m < 1 ? 1 : m > SMAX ? SMAX : m;
-    LOG("gs: GPU texture limit %d, so at most %dx\n", mt, scale_max);
+    __atomic_store_n(&scale_max, m < 1 ? 1 : m > SMAX ? SMAX : m, __ATOMIC_RELEASE);
+    LOG("gs: GPU texture limit %d, so at most %dx\n", mt, gsgl_scale_max());
 }
-static int scale_cap(int s) { return s < 1 ? 1 : s > scale_max ? scale_max : s; }
+static int scale_cap(int s) { int m = gsgl_scale_max(); return s < 1 ? 1 : s > m ? m : s; }
+/* out of graphics memory at this scale: the highest scale becomes one lower (presenting thread = this thread) */
+static void scale_fallback(void) {
+    if (S > 1 && gsgl_scale_max() > S - 1) {
+        __atomic_store_n(&scale_max, S - 1, __ATOMIC_RELEASE);
+        LOG("gs: out of graphics memory at %dx: %dx from the next frame, and at most %dx in this run\n", S, S - 1, S - 1);
+    }
+}
 /* The chosen internal resolution: 1..8, or 0 = match the window. Written by the menu (EE
  * thread), read by the presenting thread, which alone changes S; one int, so no torn value. */
 static int scale_set = -1;   /* -1: not set yet (gsgl_init); atomic: menu thread writes, presenting thread reads */
@@ -2309,7 +2382,7 @@ static void menu_overlay(int cw, int ch) {
 }
 
 static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
-    { int set = __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE); if (set > 0) apply_scale(set); }   /* returns at once if unchanged; Match: at the end */
+    { int set = __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE); if (set > 0) apply_scale(set); else if (S > gsgl_scale_max()) apply_scale(S); }   /* returns at once if unchanged; Match: at the end; over scale_max: scale_fallback lowered it */
     int match_seen = 0;                       /* match: the picture was measured this present */
     gsgl_flush();
     async_issue_all();   /* this frame's texture-read rows: read back without waiting, used next frame */
@@ -2325,8 +2398,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     if (fbw && w && h && w <= 2048 && h <= 2048) {
         u32 yoff = 0;
         target *t = is_color_psm(psm) ? find_target(fbp, fbw, psm, &yoff) : 0;
+        /* the display rows (beyond them the old full-height target read zeros). No memory for them: the
+           drawing goes back to GS memory and this frame is shown from there (the path below for no target) */
+        if (t && !target_realloc(t, dby + yoff + h)) { target_download(t); t = 0; }
         if (t) {
-            target_realloc(t, dby + yoff + h);   /* the display rows (beyond them the old full-height target read zeros) */
             src = t->tex; sscale = S;
             u0 = (float)dbx / t->w; u1 = (float)(dbx + w) / t->w;
             v0 = (float)(dby + yoff) / t->ah; v1 = (float)(dby + yoff + h) / t->ah;
@@ -2382,7 +2457,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glUseProgram(cprog);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, src);
-        int filt = g_cfg.filter;                  /* once: the menu may change it meanwhile */
+        int filt = __atomic_load_n(&g_cfg.filter, __ATOMIC_ACQUIRE);   /* once: the menu may change it meanwhile */
         static int bil = -1; if (bil < 0) bil = getenv("GS_PRESENT_BILINEAR") != 0;   /* old debug switch: smooth = bilinear */
         if (bil && filt == FILTER_SMOOTH) filt = FILTER_BILINEAR;
         if (filt == FILTER_SMOOTH && !pprog) filt = FILTER_BILINEAR;
@@ -2431,9 +2506,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     {   /* fast-forward started or ended: choose the swap interval again now, from this one read */
         extern volatile int g_fast_forward;
         int ff = __atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE);
-        if (ff != ff_now) { ff_now = ff; vsync_recheck = 1; }
+        if (ff != ff_now) { ff_now = ff; __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }
     }
-    if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
+    /* the request is taken with one exchange: a menu request after it is kept for the next present, not cleared */
+    if (__atomic_exchange_n(&vsync_recheck, 0, __ATOMIC_ACQ_REL) | (frames_since_check++ % 120 == 0)) choose_vsync();
     LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
     if (ftimes) ftimes_before_swap((u64)t0.QuadPart);
 #ifdef _WIN32
@@ -2535,7 +2611,7 @@ static void choose_vsync(void) {
     if (env_off < 0) env_off = getenv("NO_VSYNC") != 0;
     /* ff_now: fast-forward as the present last read it (one read, below); a vsync wait would hold
        frames to the display rate */
-    int no_vsync = env_off || !g_cfg.vsync || ff_now;   /* g_cfg.vsync: the in-game menu may change it */
+    int no_vsync = env_off || !__atomic_load_n(&g_cfg.vsync, __ATOMIC_ACQUIRE) || ff_now;   /* g_cfg.vsync: the in-game menu may change it */
     int want = 0, hz = shown ? display_hz() : 0, other = 0;
     if (shown && !g_turbo && !no_vsync && swap_interval_fn &&
         (!(other = display_on_other_chip()) || g_cfg.vsync_two_chip))
@@ -2595,6 +2671,7 @@ void gsgl_stats(void) {
         (unsigned long long)n_batches, (unsigned long long)n_draw_verts, (unsigned long long)n_targets_made,
         (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes, (double)tc_texels * 4 / 1048576, (unsigned long long)n_culled);
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
+    if (n_lost_oom) LOG("gs: %llu draws lost: no graphics memory for their target\n", (unsigned long long)n_lost_oom);
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
         (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
     LOG("gs: %llu flat batches sampled inside their sprites' texels (above 1x): %llu triangles, %llu axes under one texel\n",
@@ -2615,6 +2692,7 @@ int gsgl_init(int show_window, int scale) {
     S = scale < 1 ? 1 : scale > SMAX ? SMAX : scale;   /* the GPU's limit is applied once the context is made */
     shown = show_window;
     fu_tex_on = getenv("GS_FEATURES") != 0 || g_log_gs;
+    if (getenv("GS_OOM_TEST")) oom_test = atoi(getenv("GS_OOM_TEST"));
     shot_dir = getenv("GS_SHOT");
     if (getenv("GS_SHOT_EVERY")) shot_every = atoi(getenv("GS_SHOT_EVERY"));
     if (shot_every < 1) shot_every = 1;

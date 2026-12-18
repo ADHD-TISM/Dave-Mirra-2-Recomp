@@ -8,6 +8,8 @@ body:
       value: |
         Thanks for reporting. One problem per report. The log is the most useful part: without it, most problems cannot be found.
         For a gamepad that works wrong, use the Controller report form instead.
+
+        **Warning:** anyone can read and download what you write, paste or attach in this form, and a file goes up the moment you drop it in. Logs can hold your user name and folder names: read a log before you attach it and remove anything private. Crop screenshots and clips first.
   - type: input
     id: version
     attributes:
@@ -47,7 +49,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what happened instead. Screenshots or a short clip help a lot (anyone can see them: crop out anything private first).
+      description: "What you did, what you expected, and what happened instead. Screenshots or a short clip help a lot (anyone can see them: crop out anything private first)."
     validations:
       required: true
   - type: textarea
@@ -62,18 +64,18 @@ body:
     attributes:
       label: Log
       description: |
-        **Warning:** anyone can read and download what you paste or attach here, and a file goes up the moment you drop it in. Logs and crash files can hold your user name and folder names; a crash dump also holds pieces of the game's memory. Read a log before you attach it and remove anything private.
+        **Warning:** what you paste or attach here is public (see the top of the form). Read a log before you attach it and remove anything private.
         In the game, press **Esc** and choose **Copy log**, then paste here. A long log does not fit: attach `game\bmx2.log` instead (drag it into this box).
-        Each start of the game renames the last log: `bmx2.log` is this run, `bmx2.1.log` the run before, `bmx2.2.log` the one before that. If the game crashed, froze or did not start and you started it again since, attach the log of the run that went wrong (pick it by its time), not Copy log.
-        If the game crashed, put the newest files in `game\crashes` in a zip and attach that (GitHub refuses .dmp files).
-        Linux: the same files, in the `game/` folder; the crash `.txt` lists the game's folder in its backtrace lines. Android: the app has no log to copy; write "Android" here.
+        The game keeps the logs of its last 10 runs, newest first: `bmx2.log` is this run, `bmx2.1.log` the run before, and so on up to `bmx2.9.log`. If the game crashed, froze or did not start and you started it again since, attach the log of the run that went wrong (pick it by its time), not Copy log.
+        If the game crashed, also attach the newest `.txt` file in `game\crashes`: it has no folder paths. Keep the `.dmp` file on your PC (it holds folder paths and pieces of the game's memory); send it only if a developer asks.
+        Linux: the same files, in the `game/` folder. Android: the app has no log to copy; write "Android" here.
     validations:
       required: true
   - type: input
     id: pc
     attributes:
       label: Your PC or phone
-      description: System, graphics card and processor (phone: its model and Android version).
+      description: "System, graphics card and processor (phone: its model and Android version)."
       placeholder: "Windows 11, RTX 3070, Ryzen 5 5600X"
     validations:
       required: true

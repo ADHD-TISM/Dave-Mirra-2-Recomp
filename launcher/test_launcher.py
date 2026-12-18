@@ -595,6 +595,9 @@ class _FakeConfig:
     def get(self, k, default=None):
         return self.d.get(k, default)
 
+    def set(self, k, v):
+        self.d[k] = v
+
 
 def _prepare(accept, android=False, **stubs):
     """Run prepare with stubs; (exit code, printed lines, the calls the stubs saw)."""
@@ -1285,6 +1288,107 @@ def test_dump_check_kinds(d):
         check(bl.dump_check(C, os.path.join(d, "a.bin"))[0] == "match", "a damaged cache: checked again")
     finally:
         bl.DUMP_SIZE, bl.DUMP_CRC32 = old
+
+
+def test_replaced_image_changes_every_cache_key(d):
+    """a same-size image put in place of the old one with the old time: the generated code's key (regen_key, via
+    image_fingerprint) and the Redump check's cache both see it (one fingerprint)"""
+    C = bl.Config(os.path.join(d, "cfg.json"))
+    p = os.path.join(d, "a.bin")
+    with open(p, "wb") as f:
+        f.write(b"\x01" * 4096)
+    st = os.stat(p)
+    fp1 = bl.image_fingerprint(p)
+    bl.dump_check(C, p)
+    tmp = os.path.join(d, "new.bin")
+    with open(tmp, "wb") as f:
+        f.write(b"\x02" * 4096)
+    os.replace(tmp, p)
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))         # the old size and modification time
+    fp2 = bl.image_fingerprint(p)
+    check(fp1 != fp2, "a replaced image gets another fingerprint")
+    check(fp2 not in C.get("dumpcheck") and fp1 in C.get("dumpcheck"), "the Redump cache is keyed by the same fingerprint")
+
+
+def test_play_refuses_a_build_from_another_image(d):
+    """play / run start the installed game only if it is from this image: a failed build after a new image was
+    translated (the exe could not be replaced) keeps the old record, so play refuses; the same game files under
+    another fingerprint start; a build from before the record (v1.0.5) starts unchecked"""
+    P = bl.Paths(d)
+    os.makedirs(P.game)
+    open(P.exe, "w").close()
+    iso = os.path.join(d, "game.iso")
+    _make_iso(iso)
+    fp = bl.image_fingerprint(iso)
+    content = "content-of-iso"
+    started = []
+
+    class Proc:
+        pid = 4242
+
+        def wait(self, *a):
+            return 0
+    old = (bl.subprocess.Popen, bl.end_with_us, bl.disc_content_key)
+    try:
+        bl.subprocess.Popen, bl.end_with_us = (lambda args, **kw: started.append(1) or Proc()), (lambda proc: None)
+        bl.disc_content_key = lambda read: content if read("SLUS_201.59") == b"slus!" else "other"
+        # generation from this image succeeded (gen_image), the exe replacement failed: exe_image is the old game's
+        C = _FakeConfig(disc=iso, gen_image=[fp, content], exe_image=["old-fp", "old-content"])
+        expect_fail(lambda: bl.play(P, C, lambda s: None), "built from another disc image")
+        check(not started, "the old game was not started")
+        # a stop half-way through swapping the game files: refused
+        expect_fail(lambda: bl.play(P, _FakeConfig(disc=iso, exe_image=["building", ""]), lambda s: None), "another disc image")
+        check(not started, "a half-built game was not started")
+        # the same game files under another fingerprint (moved, copied): starts; play writes no settings
+        C = _FakeConfig(disc=iso, exe_image=["moved-fp", content])
+        bl.play(P, C, lambda s: None)
+        check(started and C.get("exe_image") == ["moved-fp", content], ("same game starts", C.get("exe_image")))
+        # run's own words cannot point the game at another image
+        started.clear()
+        expect_fail(lambda: bl.play(P, _FakeConfig(disc=iso), lambda s: None, extra=["--image", iso]), "not --image")
+        check(not started, "no start with --image in the words")
+        # a build from before the record (updated from v1.0.5): starts unchecked
+        started.clear()
+        bl.play(P, _FakeConfig(disc=iso), lambda s: None)
+        check(started, "an old build without a record starts")
+    finally:
+        bl.subprocess.Popen, bl.end_with_us, bl.disc_content_key = old
+
+
+def test_built_ok_never_trusts_a_half_swapped_game(d):
+    """a build that stopped between the exe and ELF swaps (exe_image "building") is built again"""
+    P = bl.Paths(d)
+    os.makedirs(P.game); os.makedirs(P.gen)
+    open(P.exe, "w").close(); open(os.path.join(P.game, bl.GAME_EXE), "w").close()
+    old = bl.build_key
+    try:
+        bl.build_key = lambda P: "k"
+        check(bl.built_ok(P, _FakeConfig(build_key="k", exe_image=["fp", "c"])), "a finished build is up to date")
+        check(not bl.built_ok(P, _FakeConfig(build_key="k", exe_image=["building", ""])), "a half swap is not")
+    finally:
+        bl.build_key = old
+
+
+def test_up_to_date_game_takes_the_generated_image(d):
+    """every "up to date" path (prepare's Already built, compile_game) brings the game's ELF and its disc record
+    to the image the code was made from: a retry after a stop between the two is not left half done"""
+    P = bl.Paths(d)
+    os.makedirs(P.game); os.makedirs(P.discfiles)
+    with open(os.path.join(P.game, bl.GAME_EXE), "wb") as f:
+        f.write(b"old elf")
+    with open(os.path.join(P.discfiles, bl.GAME_EXE), "wb") as f:
+        f.write(b"new elf")
+    C = _FakeConfig(gen_image=["fpB", "cB"], exe_image=["fpA", "cA"])
+    bl.adopt_generated_image(P, C, lambda s: None)
+    check(open(os.path.join(P.game, bl.GAME_EXE), "rb").read() == b"new elf", "the ELF is the new image's")
+    check(C.get("exe_image") == ["fpB", "cB"], ("the record names it", C.get("exe_image")))
+    os.remove(os.path.join(P.discfiles, bl.GAME_EXE))             # the extracted ELF gone: no record taken
+    C = _FakeConfig(gen_image=["fpC", "cC"], exe_image=["fpA", "cA"])
+    bl.adopt_generated_image(P, C, lambda s: None)
+    check(C.get("exe_image") == ["fpA", "cA"], "no extracted ELF: the record stays")
+    C = _FakeConfig(exe_image=["fpA", "cA"])                      # no generated record: nothing changes
+    bl.adopt_generated_image(P, C, lambda s: None)
+    check(C.get("exe_image") == ["fpA", "cA"], "no gen_image: the record stays")
 
 
 def main():

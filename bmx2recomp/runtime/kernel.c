@@ -258,7 +258,7 @@ static void pace(void) {
     if (g_turbo) { done = now; return; }
     ff_poll();
     {   /* fast-forward just ended: the 1x schedule starts from now, not from the 4x one's debt */
-        static int ff_prev; int ff = g_fast_forward;
+        static int ff_prev; int ff = __atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE);
         if (ff_prev && !ff) perf_last = now;
         ff_prev = ff;
     }
@@ -273,7 +273,7 @@ static void pace(void) {
      * timer keeps the cadence and vsync only lines presentation up with the
      * scan-out. */
     double target = vs ? (double)perf_freq.QuadPart / 60.0 : (double)perf_freq.QuadPart * 1001.0 / 60000.0;
-    if (g_fast_forward) target /= FF_SPEED;
+    if (__atomic_load_n(&g_fast_forward, __ATOMIC_ACQUIRE)) target /= FF_SPEED;
     double el = (double)(now.QuadPart - perf_last.QuadPart);
     DWORD slept = 0;
     if (el < target) {

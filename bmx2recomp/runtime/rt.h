@@ -10,6 +10,13 @@ extern u64 g_frame;
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void log_private_init(void);
 size_t log_redact(const char *in, char *out, size_t cap);
+/* the file name alone: a path in the log, which players post, shows no folders (inline: the Android game
+   library must not need a function the app does not have) */
+static inline const char *log_name(const char *path) {
+    const char *n = path ? path : "";
+    for (const char *c = n; *c; c++) if (*c == '/' || *c == '\\') n = c + 1;
+    return n;
+}
 #ifdef BMX2_GAME_SO
 /* the Android game library (vu.c): plain stderr, so a pack still loads in an app built before
    rt_log existed (same BMX2_GAME_ABI); Android does no replacement anyway */

@@ -233,7 +233,7 @@ void config_load(const char *path) {
         set(trim(s), trim(eq + 1), line);
     }
     fclose(f);
-    LOG("config: read %s\n", path);
+    LOG("config: read %s\n", log_name(path));
     /* old pad settings to the Player 1 / Player 2 pair, written back so RecompLauncher shows them:
        pad2 = gamepad1 -> pad1 = keyboard, pad2 = gamepad; gamepad = 0 -> both keyboard/off */
     if (pad2_old || !g_cfg.gamepad) {
@@ -256,19 +256,19 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys) {
     if (nkeys <= 0) return 0;
     if (!loaded_path[0]) { LOG("config: no bmx2.ini was read, menu changes are not saved\n"); return 0; }
     FILE *f = fopen(loaded_path, "rb");
-    if (!f) { LOG("config: cannot read %s, menu changes are not saved\n", loaded_path); return 0; }
+    if (!f) { LOG("config: cannot read %s, menu changes are not saved\n", log_name(loaded_path)); return 0; }
     fseek(f, 0, SEEK_END); long size = ftell(f); fseek(f, 0, SEEK_SET);
     char *text = size >= 0 && size < (16 << 20) ? malloc((size_t)size + 1) : NULL;
     size_t got = text ? fread(text, 1, (size_t)size, f) : 0;
     fclose(f);
-    if (!text || got != (size_t)size) { free(text); LOG("config: cannot read %s, menu changes are not saved\n", loaded_path); return 0; }
+    if (!text || got != (size_t)size) { free(text); LOG("config: cannot read %s, menu changes are not saved\n", log_name(loaded_path)); return 0; }
     text[size] = 0;
     if (memchr(text, 0, (size_t)size)) {    /* UTF-16 or binary: the line walk below would cut it short */
-        free(text); LOG("config: %s is not plain text, menu changes are not saved\n", loaded_path); return 0;
+        free(text); LOG("config: %s is not plain text, menu changes are not saved\n", log_name(loaded_path)); return 0;
     }
     char tmp[MAX_PATH + 8]; snprintf(tmp, sizeof tmp, "%s.new", loaded_path);
     FILE *o = fopen(tmp, "wb");
-    if (!o) { free(text); LOG("config: cannot write %s\n", tmp); return 0; }
+    if (!o) { free(text); LOG("config: cannot write %s\n", log_name(tmp)); return 0; }
     int done[64] = { 0 };
     const char *eol = strstr(text, "\r\n") ? "\r\n" : "\n";
     for (char *line = text; *line; ) {
@@ -305,6 +305,6 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys) {
     if (ok) ok = rename(tmp, loaded_path) == 0;            /* replaces it in one step */
     if (!ok) remove(tmp);
 #endif
-    LOG(ok ? "config: menu settings written to %s\n" : "config: could not write %s, it is unchanged\n", loaded_path);
+    LOG(ok ? "config: menu settings written to %s\n" : "config: could not write %s, it is unchanged\n", log_name(loaded_path));
     return ok;
 }
