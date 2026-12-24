@@ -18,9 +18,21 @@ on Windows, so use eedis.py. Workflow summary: skill `ps2-static-recomp`.
 
 ## Modern-port work (2026-12-12, after v1.0.5, not released)
 Checklist and status: `docs/modern-port-checklist.md`, `docs/modern-port-status.md` (work list there).
-- Internal resolution 1-8x or `scale = match` (picture height on screen / game rows, rounded up,
-  after 30 unchanged presents, applied after the swap; 7x at 1440 lines). Capped at start-up by
-  GL_MAX_TEXTURE_SIZE / 2048. One atomic setting (gs_gl.c scale_set) between menu and GS thread.
+- Internal resolution 1-8x or `scale = match` (exactly the picture's size on screen, after 30
+  unchanged presents, applied after the swap). Whole scales are capped at start-up by
+  GL_MAX_TEXTURE_SIZE / 2048.
+- match (2026-12-24): two fractions, one per axis (runtime/pic_scale.h): 512x224 at 3840x2160 is
+  7.5x across and 9.643x down. Until then it was the next whole scale over the picture's height, 8x
+  at most: at 2160 lines 1792 rows were drawn and stretched. GS pixel c starts at target pixel
+  ceil(c * n / d) everywhere (scissor, uploads, read-backs, render-target textures, display). The
+  picture is shown pixel for pixel (no filter), so there is no supersampling: 8x has smoother edges
+  in a small window. The shadow buffer has the same scale, so the colour wrap stays exact per pixel.
+  Limits: 1024x1024 GS pixels must fit in the GPU's largest texture (3584 rows on a 16384 one, so
+  at 4320 lines it is enlarged); a window smaller than the PS2's picture gets PS2 detail, reduced;
+  out of graphics memory it goes to whole scales for the rest of the run. The size changes between
+  menus (640 wide) and riding (512), so the targets are re-made there.
+  Test: `tools/test_match.c` (no game needed; every window pixel against a computed picture). Not
+  yet run with the game itself or on a real GPU. One atomic setting (gs_gl.c scale_set) between menu and GS thread.
 - Targets and depth buffers hold a power of two of rows from 256 (target.ah, ztarget.h) and grow
   by a blit copy (target_realloc, depth_for) before a draw, a texture read, a matching upload or
   the display reaches past them. 4x at 3440x1440: 534 MB GPU memory (was 794), 8x 990 MB.

@@ -25,7 +25,7 @@ from your disc, and the Android app imports it. See [ANDROID.md](ANDROID.md).
 - Music, sound effects and movie sound.
 - Keyboard and Xbox-style gamepads. PlayStation pads (DualShock 4,
   DualSense) should work but are untested; please report (see Controls).
-- Higher internal resolution (2x to 8x, or matched to the window), windowed or borderless fullscreen.
+- Higher internal resolution (2x to 8x, or exactly the window's own, such as 4K), windowed or borderless fullscreen.
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
 (destination alpha test, dithering, some blend factors) are left out or
@@ -159,7 +159,8 @@ none on a gamepad.
 The game's page in RecompLauncher has the settings: internal resolution,
 window mode, widescreen (16:9), picture shape, picture filter, V-Sync, intro
 movies, volume, player 1, player 2 and vibration. Internal resolution 2-4 also
-smooths edges. The game vibrates the pad only while grinding and on a few
+smooths edges; **Match window** draws the picture at exactly the size it has in
+your window, whatever that is. The game vibrates the pad only while grinding and on a few
 surfaces, as on the PS2.
 
 They are kept in `game\bmx2.ini`, which also has the window size and the key

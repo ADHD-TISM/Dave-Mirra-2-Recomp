@@ -23,6 +23,7 @@ void gsgl_recheck_vsync(void);
 void gsgl_request_scale(int s);
 int gsgl_scale(void);
 int gsgl_scale_max(void);
+int gsgl_picture(int *w, int *h);   /* match: the size drawn now; 0 = at a whole scale */
 int gsgl_scale_setting(void);   /* 1..8, or 0 = match the window */
 void gs_present_again(void);
 int pad_menu_buttons(void);
@@ -239,8 +240,9 @@ static void value_text(int i, char *out, size_t n) {
     case IT_FILTER: snprintf(out, n, "%s", filter_label[g_cfg.filter]); break;
     case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
-    case IT_SCALE: { int s = gsgl_scale_setting();
-                     if (!s) snprintf(out, n, "Match window (now %dx)", gsgl_scale());
+    case IT_SCALE: { int s = gsgl_scale_setting(), pw, ph;
+                     if (!s && gsgl_picture(&pw, &ph)) snprintf(out, n, "Match (%dx%d)", pw, ph);
+                     else if (!s) snprintf(out, n, "Match window (now %dx)", gsgl_scale());
                      else snprintf(out, n, "%dx%s", s, s == 1 ? " (PS2)" : ""); break; }
 #ifdef __ANDROID__
     case IT_MONITOR: snprintf(out, n, "%s", "Not on Android"); break;

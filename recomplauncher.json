@@ -59,7 +59,7 @@
   "settings": [
     {
       "id": "scale", "label": "Internal resolution", "group": "Picture",
-      "help": "How sharp the 3D is drawn. 1x is the PS2's own; 2x to 8x also smooth the edges. Match window picks the scale for your screen.",
+      "help": "How sharp the 3D is drawn. 1x is the PS2's own; 2x to 8x also smooth the edges. Match window draws at exactly the size of the picture in your window, whatever it is.",
       "choices": [
         { "label": "1x (original)", "set": { "scale": "1" } },
         { "label": "2x", "set": { "scale": "2" } },

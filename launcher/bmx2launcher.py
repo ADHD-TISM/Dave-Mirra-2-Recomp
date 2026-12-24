@@ -1587,7 +1587,7 @@ SETTINGS = [
      "movies in Cool Stuff still play"),
     ("scale", "Video", "Internal resolution", "choice", ["1", "2", "3", "4", "5", "6", "7", "8", "match"], "2",
      "Internal 3D resolution: 1 = original PS2, 2-8 = sharper, with smoother edges (supersampled with the smooth filter; more GPU work); "
-     "match = enough for the picture's size on screen (7x at 1440 lines)"),
+     "match = drawn at exactly the picture's size in the window, whatever it is"),
     ("window_size", "Video", "Window size", "combo", ["auto", "640x480", "960x720", "1280x960", "1600x1200",
                                                       "1280x720", "1920x1080"], "auto",
      "Window size in pixels (WxH). auto = 1280x960 (1280x720 with widescreen), made smaller if the screen is"),

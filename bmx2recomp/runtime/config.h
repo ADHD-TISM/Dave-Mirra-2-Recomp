@@ -14,7 +14,7 @@ enum { SKIP_INTRO_NEVER, SKIP_INTRO_ALWAYS, SKIP_INTRO_AFTER_FIRST };
 
 typedef struct {
     int scale;              /* internal resolution 1..8 (0 = leave the command line's) */
-    int scale_match;        /* scale = match: the internal resolution follows the picture's size on screen */
+    int scale_match;        /* scale = match: drawn at exactly the picture's size on screen */
     int window_w, window_h; /* client size; 0 = default */
     int fullscreen;         /* borderless on the chosen monitor */
     int skip_intro;         /* SKIP_INTRO_*: when to press Start for the player during the boot movies */

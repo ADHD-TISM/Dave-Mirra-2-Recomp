@@ -42,6 +42,7 @@
 #include "rt.h"
 #include "gs.h"
 #include "config.h"
+#include "pic_scale.h"
 #ifdef __x86_64__
 #include <x86intrin.h>
 #else
@@ -159,7 +160,10 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
 /* ---- window --------------------------------------------------------------- */
-static int shown, S = 2;
+static int shown, S = 2;   /* S: the internal resolution, 1..8; while P is not whole, P's larger axis rounded up */
+static PicScale P = { 2, 1, 2, 1 };                /* target pixels per GS pixel: S both ways, or the window's exact fit (match) */
+static int PX(u32 x) { return pic_at((int)x, P.xn, P.xd); }   /* GS column / row -> the target pixel it starts at */
+static int PY(u32 y) { return pic_at((int)y, P.yn, P.yd); }
 static BOOL (WINAPI *swap_interval_fn)(int);
 static int vsync_interval, frames_since_check;
 static double swap_wait_ms;
@@ -661,6 +665,7 @@ static struct {
     GLint beq, cwrap, fbmask;   /* framebuffer fetch only */
 } U;
 static GLint cu_dst, cu_src, cu_tex, cu_alpha1;
+static GLuint xprog; static GLint xu_dst, xu_src, xu_tex, xu_nd, xu_org, xu_up;   /* 1x <-> fractional scale, pixel exact (xfs_src) */
 
 static const char *vs_src =
     "#version 330 core\n"
@@ -669,11 +674,11 @@ static const char *vs_src =
     "layout(location=2) in vec3 a_tex;\n"
     "layout(location=3) in float a_fog;\n"
     "layout(location=4) in vec4 a_uvr;\n"
-    "uniform vec2 u_rtsize; uniform float u_half; uniform float u_yoff;\n"
+    "uniform vec2 u_rtsize; uniform vec2 u_half; uniform float u_yoff;\n"
     "noperspective out vec4 v_col; noperspective out vec3 v_tex; noperspective out float v_fog; noperspective out float v_z;\n"
     "flat out vec4 v_uvr;\n"
     "void main() {\n"
-    "  vec2 p = vec2(a_pos.x + u_half, a_pos.y + u_yoff + u_half) / u_rtsize * 2.0 - 1.0;\n"
+    "  vec2 p = vec2(a_pos.x + u_half.x, a_pos.y + u_yoff + u_half.y) / u_rtsize * 2.0 - 1.0;\n"
     "  gl_Position = vec4(p, 0.0, 1.0);\n"
     "  v_col = a_col; v_tex = a_tex; v_fog = a_fog; v_z = a_pos.z; v_uvr = a_uvr;\n"
     "}\n";
@@ -806,6 +811,18 @@ static const char *cfs_src =
     "uniform sampler2D u_tex; uniform int u_alpha1; in vec2 v_uv; out vec4 o;\n"
     "void main() { o = texture(u_tex, v_uv); if (u_alpha1 == 1) o.a = 1.0; }\n";
 
+/* Uploads and read-backs at a scale that is not whole: which GS pixel a target pixel belongs to (u_up 1), and the
+   first target pixel of a GS pixel (u_up 0), in whole numbers as pic_at has it. A stretched quad or blit samples
+   half a pixel off, which gives some rows to their neighbour. u_org: the GS pixel of the 1x picture's corner. */
+static const char *xfs_src =
+    "#version 330 core\n"
+    "uniform sampler2D u_tex; uniform ivec4 u_nd; uniform ivec2 u_org; uniform int u_up; in vec2 v_uv; out vec4 o;\n"
+    "void main() {\n"
+    "  ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "  if (u_up == 1) p = p * u_nd.yw / u_nd.xz - u_org;\n"
+    "  else p = ((p + u_org) * u_nd.xz + u_nd.yw - 1) / u_nd.yw;\n"
+    "  o = texelFetch(u_tex, p, 0);\n"
+    "}\n";
 static GLuint compile(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
 #ifdef __ANDROID__
@@ -964,6 +981,18 @@ static void use_fbo(GLuint fbo, int w, int h) {
     glViewport(0, 0, w, h);
 }
 
+/* the bound texture over the whole viewport through xprog (up: 1x -> target, else target -> 1x) */
+static void scale_quad(int up, u32 x0, u32 y0) {
+    glUseProgram(xprog);
+    glUniform4f(xu_dst, -1, -1, 1, 1); glUniform4f(xu_src, 0, 0, 1, 1);
+    glUniform4i(xu_nd, P.xn, P.xd, P.yn, P.yd);
+    glUniform2i(xu_org, (GLint)x0, (GLint)y0);
+    glUniform1i(xu_up, up);
+    glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
 /* draw rgba pixels (w x h, rows top-down = GS order) into target rows at x, y */
 static void blit_rgba(target *t, u32 x, u32 y, u32 w, u32 h, const u32 *pix) {
     stage_ensure(w, h);
@@ -972,9 +1001,14 @@ static void blit_rgba(target *t, u32 x, u32 y, u32 w, u32 h, const u32 *pix) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    use_fbo(t->fbo, t->w * S, t->ah * S);
+    use_fbo(t->fbo, PX(t->w), PY(t->ah));
     glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST);
     glColorMask(1, 1, 1, 1);
+    if (!pic_is_whole(P)) {
+        glViewport(PX(x), PY(y), PX(x + w) - PX(x), PY(y + h) - PY(y));
+        scale_quad(1, x, y);
+        return;
+    }
     glUseProgram(cprog);
     glUniform4f(cu_dst, (float)x / t->w * 2 - 1, (float)y / t->ah * 2 - 1, (float)(x + w) / t->w * 2 - 1, (float)(y + h) / t->ah * 2 - 1);
     glUniform4f(cu_src, 0, 0, (float)w / stage_w, (float)h / stage_h);
@@ -1006,7 +1040,7 @@ static void target_upload(target *t, u32 x0, u32 y0, u32 w, u32 h) {
 /* read target rows [y0, y0+h) at 1x into rgba (w = t->w); 0 when it could not (no graphics memory for the
    1x copy): out (if any) is then zeros, and nothing may treat them as the drawing */
 static int target_read(target *t, u32 x0, u32 y0, u32 w, u32 h, u32 *out) {
-    if (S == 1) {
+    if (pic_same(P, pic_whole(1))) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
     } else {
         if (!rd_ensure(w, h)) {
@@ -1014,10 +1048,18 @@ static int target_read(target *t, u32 x0, u32 y0, u32 w, u32 h, u32 *out) {
             if (out) memset(out, 0, (size_t)w * h * 4);
             return 0;
         }
+        if (!pic_is_whole(P)) {
+            glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST);
+            glColorMask(1, 1, 1, 1);
+            use_fbo(rd_fbo, (int)w, (int)h);
+            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, t->tex);
+            scale_quad(0, x0, y0);
+        } else {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rd_fbo);
         glDisable(GL_SCISSOR_TEST);
         glBlitFramebuffer(x0 * S, y0 * S, (x0 + w) * S, (y0 + h) * S, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
         glBindFramebuffer(GL_READ_FRAMEBUFFER, rd_fbo);
         x0 = 0; y0 = 0;
     }
@@ -1108,7 +1150,7 @@ static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
     }
     u32 b0, b1; t_range(t, &b0, &b1);
     evict_overlapping(t, b0, b1);
-    t->tex = new_tex_checked(t->w * S, t->ah * S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    t->tex = new_tex_checked(PX(t->w), PY(t->ah), GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
     glGenFramebuffers(1, &t->fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
     if (t->tex) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
@@ -1162,9 +1204,9 @@ static void copy_tex(GLuint from, GLuint to, int w, int h, int depth) {
 static int target_realloc(target *t, u32 rows) {
     u32 ah = alloc_rows(rows);
     if (ah <= t->ah) return 1;
-    GLuint nt = new_tex_checked(t->w * S, ah * S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    GLuint nt = new_tex_checked(PX(t->w), PY(ah), GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
     if (nt) {
-        copy_tex(t->tex, nt, t->w * S, t->ah * S, 0);
+        copy_tex(t->tex, nt, PX(t->w), PY(t->ah), 0);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, nt, 0);
         if (glGetError() != GL_NO_ERROR || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
@@ -1203,8 +1245,8 @@ static GLuint depth_for(target *t, u32 zbp) {
     for (int i = 0; i < 16; i++)
         if (zt[i].used && zt[i].zbp == zbp && zt[i].w == t->w) {
             if (zt[i].h < t->ah) {   /* shorter than the target: a taller copy (other targets reattach it, see draw) */
-                GLuint nz = new_tex(t->w * S, t->ah * S, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT);
-                copy_tex(zt[i].tex, nz, t->w * S, zt[i].h * S, 1);
+                GLuint nz = new_tex(PX(t->w), PY(t->ah), GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT);
+                copy_tex(zt[i].tex, nz, PX(t->w), PY(zt[i].h), 1);
                 for (int j = 0; j < NT; j++)
                     if (tg[j].used && tg[j].ztex == zt[i].tex) {
                         glBindFramebuffer(GL_FRAMEBUFFER, tg[j].fbo);
@@ -1228,7 +1270,7 @@ static GLuint depth_for(target *t, u32 zbp) {
         glDeleteTextures(1, &zt[k].tex);
     }
     zt[k].used = 1; zt[k].zbp = zbp; zt[k].w = t->w; zt[k].h = t->ah;
-    zt[k].tex = new_tex(t->w * S, t->ah * S, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT);
+    zt[k].tex = new_tex(PX(t->w), PY(t->ah), GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT);
     /* clear it */
     glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, zt[k].tex, 0);
@@ -1447,7 +1489,7 @@ static u64 n_edge_tris, n_edge_axis_subtexel;
    The current value is undefined after a draw with the array enabled, so it is set again each time. */
 static void uvr_off(void) { glDisableVertexAttribArray(4); glVertexAttrib4f(4, 1, 1, 0, 0); }
 static int sprite_edges(const gs_draw_state *st, u32 n, GLint first) {
-    if (S <= 1 || !st->tme || st->prim == 1 || n < 3) return 0;
+    if (pic_same(P, pic_whole(1)) || !st->tme || st->prim == 1 || n < 3) return 0;
     if (!st->fst && !(vb[0].q == vb[1].q && vb[1].q == vb[2].q)) return 0;   /* a 3D batch: no per-triangle work */
     float tw = (float)(1u << st->tw), th = (float)(1u << st->th);
     int any = 0;
@@ -1574,7 +1616,7 @@ static const char *wfs_src =
 /* The scratch textures only grow: a larger attachment than the target is fine
  * (same origin, the viewport and scissor stay the target's). */
 static void wrap_begin(target *t, GLuint ztex, const GLboolean *cm, int need_old, const int *rect, GLuint batch_tex) {
-    int w = t->w * S, h = t->ah * S;
+    int w = PX(t->w), h = PY(t->ah);
     if (!wrap_fbo) glGenFramebuffers(1, &wrap_fbo);
     if (!wrap_tex || w > wrap_w || h > wrap_h) {
         if (wrap_tex) glDeleteTextures(1, &wrap_tex);
@@ -1710,20 +1752,25 @@ void gsgl_flush(void) {
            back to GS memory and the texture is read from there (the path for textures that are no target) */
         if (src && !target_realloc(src, tyoff + (1u << st.th))) { target_download(src); src = 0; }
         if (src) {
-            tex = src->tex; tmx = tmy = (float)S; toy = (float)(tyoff * S);
+            tex = src->tex;
+            /* texel c -> the first target pixel of GS pixel c: pic_at in floats (the bias rounds up; half a step
+               more keeps an exact whole number from landing just under itself). None at a whole scale. */
+            tmx = (float)P.xn / P.xd; tmy = (float)P.yn / P.yd;
+            tox = P.xd > 1 ? (P.xd - 0.5f) / P.xd : 0;
+            toy = (float)((double)tyoff * P.yn / P.yd + (P.yd > 1 ? (P.yd - 0.5) / P.yd : 0));
             rt24 = st.tpsm == PSMCT24;
             if (src == t) {   /* sampling the target being drawn: work from a copy */
-                int w = t->w * S, h = t->ah * S;
+                int w = PX(t->w), h = PY(t->ah);
                 if (!fb_tex || fb_w < w || fb_h < h) {   /* only grows: sampled by texel, a larger copy is fine */
                     if (fb_tex) glDeleteTextures(1, &fb_tex);
                     if (w < fb_w) w = fb_w;
                     if (h < fb_h) h = fb_h;
                     fb_tex = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE); fb_w = w; fb_h = h;
-                    w = t->w * S;
+                    w = PX(t->w);
                 }
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
                 glBindTexture(GL_TEXTURE_2D, fb_tex);
-                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, t->hmax * S); n_selfcopy++;
+                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, PY(t->hmax)); n_selfcopy++;
                 tex = fb_tex;
             }
         } else if (skip0) tex = dummy_tex();
@@ -1758,7 +1805,7 @@ void gsgl_flush(void) {
 
     ft_tex += __rdtsc() - tc0; tc0 = __rdtsc();
     /* target + depth */
-    use_fbo(t->fbo, t->w * S, t->ah * S);
+    use_fbo(t->fbo, PX(t->w), PY(t->ah));
     int need_z = (st.ztst != 1) || !st.zmsk;
     if (need_z) {
         GLuint z = depth_for(t, st.zbp);
@@ -1779,8 +1826,8 @@ void gsgl_flush(void) {
         if (y1 > (int)t->ah) y1 = t->ah;
         if (x1 < x0) x1 = x0;
         if (y1 < y0) y1 = y0;
-        glScissor(x0 * S, y0 * S, (x1 - x0) * S, (y1 - y0) * S);
-        srect[0] = x0 * S; srect[1] = y0 * S; srect[2] = (x1 - x0) * S; srect[3] = (y1 - y0) * S;
+        srect[0] = PX(x0); srect[1] = PY(y0); srect[2] = PX(x1) - srect[0]; srect[3] = PY(y1) - srect[1];
+        glScissor(srect[0], srect[1], srect[2], srect[3]);
     }
     u32 m = st.fbmsk;
     int is16 = st.fpsm == PSMCT16 || st.fpsm == PSMCT16S;
@@ -1796,8 +1843,9 @@ void gsgl_flush(void) {
     if (!is16 && st.fpsm != PSMCT24 && cm[3] && (m >> 24)) bitmask |= m & 0xff000000u;
 
     glUseProgram(prog);
-    U2f(U.rtsize, (float)t->w, (float)t->ah);
-    U1f(U.half, 0.5f / S);
+    /* the target in GS pixels (its size in target pixels is rounded up at a scale that is not whole) */
+    U2f(U.rtsize, (float)((double)PX(t->w) * P.xd / P.xn), (float)((double)PY(t->ah) * P.yd / P.yn));
+    U2f(U.half, 0.5f * P.xd / P.xn, 0.5f * P.yd / P.yn);
     U1f(U.yoff, (float)yoff);
     U1i(U.tme, st.tme);
     U1i(U.mxl, (int)mxl_use);
@@ -2133,6 +2181,7 @@ void gsgl_present_rect(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h
 }
 /* The highest scale this GPU's textures allow (read once in gsgl_init): a target is up to
  * 2048 GS pixels wide (FBW 32) and 1024 tall. */
+static int tex_max = 2048;     /* the largest texture and viewport (scale_limits) */
 static int scale_max = SMAX;   /* atomic: lowered by this thread (GPU limit, scale_fallback), read by the menu (EE thread) */
 int gsgl_scale_max(void) { return __atomic_load_n(&scale_max, __ATOMIC_ACQUIRE); }
 static void scale_limits(void) {
@@ -2140,13 +2189,24 @@ static void scale_limits(void) {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &mt); glGetIntegerv(GL_MAX_VIEWPORT_DIMS, vp);
     if (vp[0] && vp[0] < mt) mt = vp[0];
     if (vp[1] && vp[1] < mt) mt = vp[1];
+    tex_max = mt;
     int m = mt / 2048;
     __atomic_store_n(&scale_max, m < 1 ? 1 : m > SMAX ? SMAX : m, __ATOMIC_RELEASE);
     LOG("gs: GPU texture limit %d, so at most %dx\n", mt, gsgl_scale_max());
 }
 static int scale_cap(int s) { int m = gsgl_scale_max(); return s < 1 ? 1 : s > m ? m : s; }
 /* out of graphics memory at this scale: the highest scale becomes one lower (presenting thread = this thread) */
+static int fitted;        /* P is the window's exact fit (it can come out whole, and over SMAX) */
+static int fit_off;       /* match: the exact size did not fit in graphics memory; whole scales for the rest of the run */
 static void scale_fallback(void) {
+    if (fitted) {
+        if (fit_off) return;
+        fit_off = 1;
+        int s = pic_larger(P, 0);
+        if (s < gsgl_scale_max()) __atomic_store_n(&scale_max, s, __ATOMIC_RELEASE);
+        LOG("gs: out of graphics memory at the window's exact size: whole scales from the next frame, at most %dx in this run\n", gsgl_scale_max());
+        return;
+    }
     if (S > 1 && gsgl_scale_max() > S - 1) {
         __atomic_store_n(&scale_max, S - 1, __ATOMIC_RELEASE);
         LOG("gs: out of graphics memory at %dx: %dx from the next frame, and at most %dx in this run\n", S, S - 1, S - 1);
@@ -2159,13 +2219,16 @@ static int scale_now = 1;    /* S as published to the menu */
 void gsgl_request_scale(int s) { __atomic_store_n(&scale_set, s, __ATOMIC_RELEASE); }
 int gsgl_scale(void) { return __atomic_load_n(&scale_now, __ATOMIC_ACQUIRE); }   /* in use now */
 int gsgl_scale_setting(void) { int s = __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE); return s < 0 ? gsgl_scale() : s; }   /* chosen (0 = match) */
-static int match_lvh, match_lh, match_same, match_want;   /* match: picture height and game rows, unchanged for match_same presents */
+static int match_last[4], match_same, match_ready;   /* match: the picture's size on screen and the game's, unchanged for match_same presents */
+static PicScale match_want; static int match_fit;
+static u32 pic_now;          /* match: the size drawn now, w << 16 | h (0: a whole scale), as published to the menu */
+int gsgl_picture(int *w, int *h) { u32 v = __atomic_load_n(&pic_now, __ATOMIC_ACQUIRE); *w = v >> 16; *h = v & 0xffff; return v != 0; }
 /* a new internal resolution (in-game menu, match): every target gives its drawing back
  * to GS memory and goes, depth buffers too; they come back at the new scale
  * from memory as the game draws (one frame at PS2 detail) */
-static void apply_scale(int s) {
-    s = scale_cap(s);
-    if (s == S) return;
+static void apply_pic(PicScale p, int fit) {
+    fitted = fit;
+    if (pic_same(p, P)) return;
     gsgl_flush();
     for (int i = 0; i < NT; i++) if (tg[i].used) { target_download(&tg[i]); target_free(&tg[i]); }
     for (int i = 0; i < 16; i++) if (zt[i].used) { glDeleteTextures(1, &zt[i].tex); memset(&zt[i], 0, sizeof zt[i]); }
@@ -2175,10 +2238,12 @@ static void apply_scale(int s) {
     if (wrap_fbo) glDeleteFramebuffers(1, &wrap_fbo);   /* an unbound FBO keeps a deleted attachment alive */
     if (old_tex) glDeleteTextures(1, &old_tex);
     fb_tex = wrap_tex = wrap_fbo = old_tex = 0; fb_w = fb_h = wrap_w = wrap_h = old_w = old_h = 0;
-    LOG("gs: 3D resolution %dx -> %dx\n", S, s);
-    S = s;
-    __atomic_store_n(&scale_now, s, __ATOMIC_RELEASE);
+    if (fit) LOG("gs: 3D resolution: the window's, %.3fx across and %.3fx down\n", (double)p.xn / p.xd, (double)p.yn / p.yd);
+    else LOG("gs: 3D resolution %dx -> %dx\n", S, p.xn);
+    P = p; S = pic_larger(p, 1);
+    __atomic_store_n(&scale_now, S, __ATOMIC_RELEASE);
 }
+static void apply_scale(int s) { apply_pic(pic_whole(scale_cap(s)), 0); }
 
 /* ---- screenshots: F12 (unless a bmx2.ini key binding uses it) saves the window's picture at output
  * resolution, without the pause menu, as screenshots\bmx2_<date>_<time>.png in the game folder. The
@@ -2382,7 +2447,7 @@ static void menu_overlay(int cw, int ch) {
 }
 
 static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
-    { int set = __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE); if (set > 0) apply_scale(set); else if (S > gsgl_scale_max()) apply_scale(S); }   /* returns at once if unchanged; Match: at the end; over scale_max: scale_fallback lowered it */
+    { int set = __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE); if (set > 0) apply_scale(set); else if (fitted ? fit_off : S > gsgl_scale_max()) apply_scale(S); }   /* returns at once if unchanged; Match: at the end; over scale_max: scale_fallback lowered it */
     int match_seen = 0;                       /* match: the picture was measured this present */
     gsgl_flush();
     async_issue_all();   /* this frame's texture-read rows: read back without waiting, used next frame */
@@ -2394,7 +2459,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         if (left == 1) { shot = 1; LOG("gs: F9 dump frame end (shot %llu)\n", (unsigned long long)shot_frame); }   /* write_shot: GS_SHOT, else "." */
         if (left == 0 && g_log_gs == dump_log_set) g_log_gs = g_dump_log_was;   /* the level from before F9 (--log-gs, LOG_GS_FROM) */
     }
-    GLuint src = 0; float u0 = 0, v0 = 0, u1 = 0, v1 = 0; int sscale = 1;   /* sscale: source pixels per GS pixel */
+    GLuint src = 0; float u0 = 0, v0 = 0, u1 = 0, v1 = 0; int sw = (int)w, sh = (int)h;   /* sw, sh: the source's size in its own pixels */
     if (fbw && w && h && w <= 2048 && h <= 2048) {
         u32 yoff = 0;
         target *t = is_color_psm(psm) ? find_target(fbp, fbw, psm, &yoff) : 0;
@@ -2402,9 +2467,11 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
            drawing goes back to GS memory and this frame is shown from there (the path below for no target) */
         if (t && !target_realloc(t, dby + yoff + h)) { target_download(t); t = 0; }
         if (t) {
-            src = t->tex; sscale = S;
-            u0 = (float)dbx / t->w; u1 = (float)(dbx + w) / t->w;
-            v0 = (float)(dby + yoff) / t->ah; v1 = (float)(dby + yoff + h) / t->ah;
+            src = t->tex;
+            int x0 = PX(dbx), x1 = PX(dbx + w), y0 = PY(dby + yoff), y1 = PY(dby + yoff + h);
+            sw = x1 - x0; sh = y1 - y0;
+            u0 = (float)x0 / PX(t->w); u1 = (float)x1 / PX(t->w);
+            v0 = (float)y0 / PY(t->ah); v1 = (float)y1 / PY(t->ah);
             if (shot) {
                 u32 *pix = malloc((size_t)w * h * 4);
                 target_read(t, dbx, dby + yoff, w, h, pix);
@@ -2446,13 +2513,20 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         int vw = cw, vh = cw * ad / an;
         if (vh > ch) { vh = ch; vw = ch * an / ad; }
         if (g_cfg.stretch) { vw = cw; vh = ch; }
-        if (__atomic_load_n(&scale_set, __ATOMIC_ACQUIRE) == 0 && h && vh >= 64) {   /* scale = match: enough rows for the
-                                                  picture's height on screen (not a lost surface's 16x16 stand-in) */
+        int match = __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE) == 0;
+        if (match && w && h && vw >= 64 && vh >= 64) {   /* scale = match: the picture's own size on screen
+                                                  (not a lost surface's 16x16 stand-in) */
+            int now[4] = { vw, vh, (int)w, (int)h };
             match_seen = 1;                    /* window and game picture unchanged for 30 presents (a resize, a movie) */
-            if (vh != match_lvh || (int)h != match_lh) { match_lvh = vh; match_lh = (int)h; match_same = 0; }
+            if (memcmp(now, match_last, sizeof now)) { memcpy(match_last, now, sizeof now); match_same = 0; }
             else if (match_same < 30) match_same++;
-            else match_want = scale_cap((vh + (int)h - 1) / (int)h);   /* applied after this present's swap */
+            else {   /* applied after this present's swap; without the exact fit: enough rows for the picture's height */
+                match_fit = !fit_off && xprog;
+                match_want = !match_fit ? pic_whole(scale_cap((vh + (int)h - 1) / (int)h)) : pic_fit(vw, vh, (int)w, (int)h, tex_max);
+                match_ready = 1;
+            }
         }
+        __atomic_store_n(&pic_now, match && fitted ? (u32)pic_at((int)w, P.xn, P.xd) << 16 | (u32)pic_at((int)h, P.yn, P.yd) : 0, __ATOMIC_RELEASE);
         glViewport((cw - vw) / 2, (ch - vh) / 2, vw, vh);
         glUseProgram(cprog);
         glActiveTexture(GL_TEXTURE0);
@@ -2462,6 +2536,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         if (bil && filt == FILTER_SMOOTH) filt = FILTER_BILINEAR;
         if (filt == FILTER_SMOOTH && !pprog) filt = FILTER_BILINEAR;
         if (filt == FILTER_SHARP && !sprog) filt = FILTER_BILINEAR;
+        if (match && sw == vw && sh == vh) filt = FILTER_NEAREST;   /* drawn at the window's size: pixel for pixel */
         GLint lin = filt == FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, lin);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, lin);
@@ -2470,8 +2545,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             glUniform4f(pu_dst, -1, 1, 1, -1);
             glUniform4f(pu_src, u0, v0, u1, v1);
         } else if (filt == FILTER_SHARP) {            /* whole-number nearest enlargement, bilinear for the rest */
-            float sw = (float)(w * sscale), sh = (float)(h * sscale);
-            float px = floorf((float)vw / sw), py = floorf((float)vh / sh);
+            float px = floorf((float)vw / (float)sw), py = floorf((float)vh / (float)sh);
             glUseProgram(sprog);
             glUniform4f(su_dst, -1, 1, 1, -1);
             glUniform4f(su_src, u0, v0, u1, v1);
@@ -2486,7 +2560,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
-    if (!match_seen) match_lvh = match_lh = match_same = match_want = 0;   /* match off, or no picture: start over */
+    if (!match_seen) { memset(match_last, 0, sizeof match_last); match_same = match_ready = 0; }   /* match off, or no picture: start over */
     if (__atomic_load_n(&shot_request, __ATOMIC_ACQUIRE)) {   /* F12: the picture as shown, before the menu overlay */
         int presses = __atomic_exchange_n(&shot_request, 0, __ATOMIC_ACQ_REL);
         if (presses > 1) LOG("screenshot: %d more presses before this frame skipped\n", presses - 1);
@@ -2524,7 +2598,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     swap_wait_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart;
     /* Match: after the picture shown, only when this present measured a real picture that has
        stayed the same for 30 presents (the targets come back at the new scale next frame) */
-    if (match_seen && match_same >= 30 && match_want && __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE) == 0) apply_scale(match_want);
+    if (match_seen && match_same >= 30 && match_ready && __atomic_load_n(&scale_set, __ATOMIC_ACQUIRE) == 0) apply_pic(match_want, match_fit);
     {   /* time between presents as the screen gets them: a gap over 20 ms is a frame shown twice */
         static LARGE_INTEGER last; static int have;
         extern volatile int g_menu_open;
@@ -2843,6 +2917,12 @@ int gsgl_init(int show_window, int scale) {
         su_tex = glGetUniformLocation(sprog, "u_tex"); su_pre = glGetUniformLocation(sprog, "u_pre");
         glUseProgram(sprog); glUniform1i(su_tex, 0);
     } else LOG("gs: sharp-bilinear present shader failed; presenting with plain bilinear\n");
+    if ((xprog = link_prog(cvs_src, xfs_src))) {
+        xu_dst = glGetUniformLocation(xprog, "u_dst"); xu_src = glGetUniformLocation(xprog, "u_src");
+        xu_tex = glGetUniformLocation(xprog, "u_tex"); xu_nd = glGetUniformLocation(xprog, "u_nd");
+        xu_org = glGetUniformLocation(xprog, "u_org"); xu_up = glGetUniformLocation(xprog, "u_up");
+        glUseProgram(xprog); glUniform1i(xu_tex, 0);
+    } else LOG("gs: scaling shader failed; match uses whole scales\n");
     if ((wprog = link_prog(cvs_src, wfs_src))) {
         wu_dst = glGetUniformLocation(wprog, "u_dst"); wu_src = glGetUniformLocation(wprog, "u_src");
         wu_tex = glGetUniformLocation(wprog, "u_tex");
@@ -2850,7 +2930,7 @@ int gsgl_init(int show_window, int scale) {
         glUseProgram(wprog); glUniform1i(wu_tex, 0); glUniform1i(wu_old, 1);
     } else LOG("gs: colour wrap shader failed; COLCLAMP 0 clamps\n");
     scale_limits();                    /* before any target is made */
-    S = scale_cap(S);
+    S = scale_cap(S); P = pic_whole(S);
     __atomic_store_n(&scale_now, S, __ATOMIC_RELEASE);
     __atomic_store_n(&scale_set, g_cfg.scale_match ? 0 : S, __ATOMIC_RELEASE);
 

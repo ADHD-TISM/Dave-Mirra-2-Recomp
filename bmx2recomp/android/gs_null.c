@@ -39,6 +39,7 @@ void gsgl_recheck_vsync(void) {}
 void gsgl_request_scale(int s) { (void)s; }
 int gsgl_scale(void) { return 1; }
 int gsgl_scale_max(void) { return 1; }
+int gsgl_picture(int *w, int *h) { *w = *h = 0; return 0; }
 int gsgl_scale_setting(void) { return 1; }
 int gsgl_has_focus(void) { return 0; }
 void gsgl_watch_program(void) {}
