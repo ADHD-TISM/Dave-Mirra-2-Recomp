@@ -1761,6 +1761,30 @@ tag, Linux update-launcher, the watcher not starting), the 5th controller, the F
 palette variants. sprite_edges skipping a batch by its first triangle happens in
 rides; the sample logged used nearest filtering, so no line is expected.
 
+## In-game menu: new look (2026-12-27)
+The menu fills the window over the dimmed picture: section signs at the left
+(Game, Display, Sound, Controls, Help), the section's rows, a panel that explains
+the chosen row, key or pad names at the bottom (whichever was used last). Ported
+from Tenchu's and WRC's menu; the settings, the log rows and the pause itself are
+unchanged. Where the older section below differs, this one is right.
+- menu_size: the window's size, 1440 lines at most (a taller window: scaled up).
+  All places are in units of a 720-line picture (layout()).
+- Shapes are drawn in menu.c. Letters: each line goes white on black into a small
+  bitmap (ink(): GDI, or font_text in font_posix.c), which is blended as coverage.
+  Line breaks and "..." are our own (para, text), so Linux looks the same.
+- Arrows alone reach all: Left on a row without a value, or Up on the top row,
+  goes to the signs (on_rail). Esc or Circle goes back one level: rows, signs, game (at
+  once from Resume); Back+Start or F1 closes the menu from anywhere. Q/E or L1/R1 change the section, Delete or
+  Triangle sets the row's default.
+- Mouse: menu_on_mouse (window procedure, SDL pump) queues it like a key;
+  mouse_act turns it into one. Left click = next value, on the drawn "<" or with
+  the right button = the value before; on the volume bar = that volume. The click
+  that brings the window to the front chooses nothing (Windows).
+- MENU_TEST also takes clear, prev, next, close, m<x>x<y> (mouse), c<x>x<y> (click),
+  r<x>x<y> (right click). MENU_DUMP=<file.ppm> writes each picture.
+- Open: on Android the touch buttons lie over the menu; look at it on a phone
+  before the next Android release.
+
 ## In-game menu (2026-11-22)
 Esc, or Back+Start on a gamepad, pauses the game and shows a menu over the
 picture: Resume; Display (widescreen, picture shape, filter, fullscreen,

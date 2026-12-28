@@ -72,9 +72,17 @@ static inline void put(u32 *pix, int w, int h, int x, int y, u32 rgb, int a) {
     }
     *p = o | (d & 0xff000000u);
 }
-void font_fill(u32 *pix, int w, int h, int x0, int y0, int x1, int y1, u32 rgb) {
-    for (int y = y0 < 0 ? 0 : y0; y < y1 && y < h; y++)
-        for (int x = x0 < 0 ? 0 : x0; x < x1 && x < w; x++) pix[y * w + x] = rgb | 0xff000000u;
+/* the width of a text of em size px, in pixels */
+float font_width(const char *s, int px, int bold) {
+    font_t *ft = bold && f_bold.ok ? &f_bold : &f_reg;
+    if (!ft->ok) return 0;
+    float sc = stbtt_ScaleForMappingEmToPixels(&ft->info, (float)px), tw = 0;
+    for (const char *c = s; *c; c++) {
+        int adv, lsb; stbtt_GetCodepointHMetrics(&ft->info, (unsigned char)*c, &adv, &lsb);
+        tw += adv * sc;
+        if (c[1]) tw += sc * stbtt_GetCodepointKernAdvance(&ft->info, (unsigned char)*c, (unsigned char)c[1]);
+    }
+    return tw;
 }
 /* text of em size px in the box, vertically centred; align 0 left, 1 right, 2 centre (DrawText's DT_ flags) */
 void font_text(u32 *pix, int w, int h, const char *s, int px, int bold, int x0, int y0, int x1, int y1, int align, u32 rgb) {
@@ -82,12 +90,7 @@ void font_text(u32 *pix, int w, int h, const char *s, int px, int bold, int x0, 
     if (!ft->ok) return;
     float sc = stbtt_ScaleForMappingEmToPixels(&ft->info, (float)px);
     int asc, desc, gap; stbtt_GetFontVMetrics(&ft->info, &asc, &desc, &gap);
-    float tw = 0;
-    for (const char *c = s; *c; c++) {
-        int adv, lsb; stbtt_GetCodepointHMetrics(&ft->info, (unsigned char)*c, &adv, &lsb);
-        tw += adv * sc;
-        if (c[1]) tw += sc * stbtt_GetCodepointKernAdvance(&ft->info, (unsigned char)*c, (unsigned char)c[1]);
-    }
+    float tw = font_width(s, px, bold);
     float x = align == 1 ? x1 - tw : align == 2 ? x0 + ((x1 - x0) - tw) / 2 : (float)x0;
     int base = y0 + ((y1 - y0) - (int)((asc - desc) * sc + 0.5f)) / 2 + (int)(asc * sc + 0.5f);
     for (const char *c = s; *c; c++) {

@@ -4,14 +4,16 @@
  * The menu runs on the EE thread at a vblank (menu_vsync, from kernel.c): the
  * game does not run while it is open. Each pass presents the last frame again
  * with the overlay (gs_present_again); the GS stage (or the EE thread without
- * the graphics thread) draws it from menu_render(), a bitmap drawn with GDI.
+ * the graphics thread) draws it from menu_render(): shapes drawn here, letters
+ * from GDI (Windows) or font_posix.c, at the window's size.
  * Settings apply at once; the ones changed here are written to bmx2.ini when
- * the menu closes (config_save). Keys come from the window (menu_on_key, in
- * the window procedure on this thread), pad buttons are polled. */
+ * the menu closes (config_save). Keys and the mouse come from the window
+ * (menu_on_key, menu_on_mouse, on this thread), pad buttons are polled. */
 #include "rt.h"
 #include "config.h"
 #include "plat.h"
 #include <stdlib.h>
+#include <math.h>
 
 /* other files */
 void gsgl_pump(void);
@@ -38,15 +40,51 @@ volatile int g_menu_visible;       /* gs_gl.c: draw the overlay */
 static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
-enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_MONITOR,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_VERSION, IT_LICENCES,
-       IT_LOGS, IT_COPYLOG, IT_RESET, IT_EXIT, IT_N };
+/* in tab order: a tab is the rows from its first one to the next tab's */
+enum { IT_RESUME, IT_RESET, IT_EXIT,
+       IT_FULL, IT_SCALE, IT_FILTER, IT_VSYNC, IT_WIDE, IT_ASPECT, IT_MONITOR,
+       IT_VOLUME,
+       IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE,
+       IT_LOGS, IT_COPYLOG, IT_ABOUT, IT_N };
+enum { TAB_GAME, TAB_DISPLAY, TAB_SOUND, TAB_CONTROLS, TAB_HELP, TAB_N };
+static const int tab_first[TAB_N + 1] = { IT_RESUME, IT_FULL, IT_VOLUME, IT_PAD1, IT_LOGS, IT_N };
+static const char *const tab_name[TAB_N] = { "Game", "Display", "Sound", "Controls", "Help" };
+static int tab_of(int i) { int t = 0; while (i >= tab_first[t + 1]) t++; return t; }
 static const char *const label[IT_N] = {
-    "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Monitor",
-    "Sound", "Volume", "Controls", "Player 1", "Player 2", "Vibration", "Stick deadzone", "Version", "Licences",
-    "Log folder", "Copy log", "Reset settings", "Exit game",
+    "Resume", "Reset settings", "Exit game",
+    "Fullscreen", "3D resolution", "Filter", "Vsync", "Widescreen", "Picture shape", "Monitor",
+    "Volume",
+    "Player 1", "Player 2", "Vibration", "Stick deadzone",
+    "Open log folder", "Copy log", "Version and licences",
 };
-/* the Licences page (the Licences row): what this program is built from, and under which licences.
+static const char *const help[IT_N] = {
+    [IT_RESUME] = "Go back to the game.",
+    [IT_RESET] = "Returns the settings in this menu to their defaults, except Fullscreen. Your key bindings stay as they are.",
+    [IT_EXIT] = "Closes the game. Progress since your last save is lost.",
+#ifdef __ANDROID__
+    [IT_FULL] = "A PC setting. It changes nothing on a phone.",
+    [IT_MONITOR] = "A PC setting. It changes nothing on a phone.",
+    [IT_LOGS] = "Only in the PC versions.",
+    [IT_COPYLOG] = "Only in the PC versions.",
+#else
+    [IT_FULL] = "The game fills the whole screen. F11 or Alt+Enter also switches.",
+    [IT_MONITOR] = "The screen the game opens on. The window moves there at the next start.",
+    [IT_LOGS] = "Opens the game's folder. bmx2.log is the log of this run.",
+    [IT_COPYLOG] = "Copies the log of this run, 1 MB at most, to paste into a problem report.",
+#endif
+    [IT_VSYNC] = "Shows frames in step with the screen, which stops tearing.",
+    [IT_SCALE] = "Higher is sharper and needs a faster graphics card. If the game slows down, lower this.",
+    [IT_FILTER] = "How the picture is scaled to the window.",
+    [IT_WIDE] = "On widens the 3D view to 16:9. A change can wait for the next race.",
+    [IT_ASPECT] = "Keep shape leaves black bars where the picture does not fit. Stretch fills the window.",
+    [IT_VOLUME] = "The volume of the whole game.",
+    [IT_PAD1] = "Gamepad 1 also leaves the keyboard on. Keyboard is the keyboard alone.",
+    [IT_PAD2] = "For Multiplayer. Player 2 uses the next gamepad, or the first one when Player 1 is on Keyboard.",
+    [IT_RUMBLE] = "The gamepad vibrates when the game asks for it: while grinding and on a few surfaces.",
+    [IT_DEADZONE] = "How far a stick must move before it counts. If the rider turns while you do not touch the stick, raise this.",
+    [IT_ABOUT] = "The version, and what this program is built from.",
+};
+/* the Version and licences page: what this program is built from, and under which licences.
    The full texts are in the source's third_party folder and THIRD_PARTY_NOTICES.txt. */
 static const char *const lic_text[] = {
     /* at most 52 characters a line: DejaVu Sans (Linux) is wider than Segoe UI */
@@ -111,8 +149,8 @@ static const char *const lic_text[] = {
 #endif
 };
 #define N_LIC (int)(sizeof lic_text / sizeof lic_text[0])
-#define LIC_LINE 30                       /* the page's line height (px) */
-static int page_top = -1;                 /* the Licences page: its first line shown; -1 = the settings rows */
+static int page_top = -1;                 /* the Version and licences page: its first line shown; -1 = the settings rows */
+static volatile LONG page_last;           /* the highest page_top: 0 when all lines fit (menu_render) */
 /* Stick deadzone row: Default (XInput's), then these percents */
 static const int deadzone_steps[] = { -1, 0, 5, 10, 15, 20, 25, 30, 35, 40 };
 #define N_DEADZONE (int)(sizeof deadzone_steps / sizeof deadzone_steps[0])
@@ -190,10 +228,6 @@ static int copy_log(void) {
    each monitor by its own name; the window moves there at the next start */
 int gsgl_monitor_count(void); const char *gsgl_monitor_name(int i);
 static char monitor_start[64]; static int monitor_start_set;   /* bmx2.ini monitor when the game started */
-static const char *row_label(int i) {
-    if (i == IT_MONITOR && monitor_start_set && strcmp(monitor_start, g_cfg.monitor)) return "Monitor (next start)";
-    return label[i];
-}
 static int monitor_index(void) {   /* 0 Auto, 1 Primary, 2 + n a monitor by its full name; -1 other text */
     if (!g_cfg.monitor[0]) return 0;
     if (!_stricmp(g_cfg.monitor, "primary")) return 1;
@@ -202,33 +236,72 @@ static int monitor_index(void) {   /* 0 Auto, 1 Primary, 2 + n a monitor by its 
 }
 extern char g_version[64];   /* main.c: BMX2_VERSION, or "development build" */
 static int logs_state;   /* Log folder row: 0 not used yet, 1 opened, -1 could not open */
-static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
     [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_VOLUME] = "volume", [IT_PAD1] = "pad1",
     [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2", [IT_MONITOR] = "monitor", [IT_DEADZONE] = "deadzone",
 };
 
+static int on_rail;   /* the arrows are on the section signs at the left, not on the rows */
+static int hover = -1;   /* the section sign under the mouse, not chosen yet */
+static int by_keyboard;      /* the last action came from the keyboard or mouse: the bottom line names keys, not pad buttons */
 static int sel = IT_RESUME, exit_armed, dirty[IT_N];
+static int settable(int i) { return ini_key[i] != 0; }
+static int is_switch(int i) { return i == IT_FULL || i == IT_VSYNC || i == IT_RUMBLE; }
 static int reset_state;   /* Reset settings row: 0 idle, 1 armed (press again), 2 done and saved, 3 done, save failed */
 int menu_save_pending(void);
-/* Reset settings: every setting in this menu back to its default (the launcher's), except
-   Fullscreen (switching the window while paused would surprise; F11 changes it). Saved on close. */
+/* setting i back to its default (the launcher's) */
+static void set_default(int i) {
+    switch (i) {
+    case IT_WIDE: g_cfg.widescreen = 0; break;
+    case IT_ASPECT: g_cfg.stretch = 0; break;
+    case IT_FILTER: __atomic_store_n(&g_cfg.filter, FILTER_SMOOTH, __ATOMIC_RELEASE); break;   /* the presenting thread reads it */
+    case IT_FULL: if (gsgl_is_fullscreen()) gsgl_set_fullscreen(0); break;
+    case IT_VSYNC: if (!g_cfg.vsync) { __atomic_store_n(&g_cfg.vsync, 1, __ATOMIC_RELEASE); gsgl_recheck_vsync(); } break;   /* the presenting thread reads it */
+    case IT_SCALE: if (gsgl_scale_setting() != 2) gsgl_request_scale(2); break;
+#ifndef __ANDROID__   /* there the row changes nothing */
+    case IT_MONITOR: g_cfg.monitor[0] = 0; break;
+#endif
+    case IT_VOLUME: g_spu_volume = 100; break;
+    case IT_PAD1: g_cfg.pad1 = 1; break;
+    case IT_PAD2: g_cfg.pad2 = 1; break;
+    case IT_RUMBLE: g_cfg.rumble = 1; break;
+    case IT_DEADZONE: g_cfg.deadzone = -1; break;
+    default: return;
+    }
+    dirty[i] = 1;
+}
+/* Reset settings: every setting in this menu except Fullscreen (switching the window while paused would
+   surprise; F11 changes it) */
 static void reset_defaults(void) {
-    g_cfg.widescreen = 0; g_cfg.stretch = 0; __atomic_store_n(&g_cfg.filter, FILTER_SMOOTH, __ATOMIC_RELEASE);   /* the presenting thread reads it */
-    if (!g_cfg.vsync) { __atomic_store_n(&g_cfg.vsync, 1, __ATOMIC_RELEASE); gsgl_recheck_vsync(); }   /* the presenting thread reads it */
-    if (gsgl_scale_setting() != 2) gsgl_request_scale(2);
-    g_cfg.monitor[0] = 0; g_spu_volume = 100;
-    g_cfg.pad1 = 1; g_cfg.pad2 = 1; g_cfg.rumble = 1; g_cfg.deadzone = -1;
-    static const int items[] = { IT_WIDE, IT_ASPECT, IT_FILTER, IT_VSYNC, IT_SCALE, IT_MONITOR, IT_VOLUME,
-                                 IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE };
-    for (unsigned k = 0; k < sizeof items / sizeof items[0]; k++) dirty[items[k]] = 1;
+    for (int i = 0; i < IT_N; i++) if (i != IT_FULL) set_default(i);
     LOG("menu: settings reset to their defaults (fullscreen kept)\n");
 }
 static const char *const filter_label[FILTER_N] = {   /* in FILTER_* order (config.h) */
     [FILTER_NEAREST] = "Sharp pixels", [FILTER_SMOOTH] = "Smooth", [FILTER_BILINEAR] = "Bilinear", [FILTER_SHARP] = "Sharp bilinear" };
 static const char *const filter_ini[FILTER_N] = {
     [FILTER_NEAREST] = "nearest", [FILTER_SMOOTH] = "smooth", [FILTER_BILINEAR] = "bilinear", [FILTER_SHARP] = "sharp" };
+
+/* where setting i stands among its *n choices (volume: percent of 100); -1 = none of them, *n = 0 for an action */
+static int choice(int i, int *n) {
+    switch (i) {
+    case IT_FULL: *n = 2; return gsgl_is_fullscreen();
+    case IT_SCALE: { int s = gsgl_scale_setting(); *n = gsgl_scale_max() + 1; return !s || s >= *n ? *n - 1 - (s != 0) : s - 1; }
+    case IT_FILTER: *n = FILTER_N; return g_cfg.filter;
+    case IT_VSYNC: *n = 2; return g_cfg.vsync;
+    case IT_WIDE: *n = 2; return g_cfg.widescreen;
+    case IT_ASPECT: *n = 2; return g_cfg.stretch;
+#ifndef __ANDROID__
+    case IT_MONITOR: *n = 2 + gsgl_monitor_count(); return monitor_index();
+#endif
+    case IT_VOLUME: *n = 100; return g_spu_volume;
+    case IT_PAD1: *n = 2; return !g_cfg.pad1;
+    case IT_PAD2: *n = 2; return !g_cfg.pad2;
+    case IT_RUMBLE: *n = 2; return g_cfg.rumble;
+    case IT_DEADZONE: *n = N_DEADZONE; for (int k = 0; k < *n; k++) if (deadzone_steps[k] == g_cfg.deadzone) return k; return -1;
+    }
+    *n = 0; return 0;
+}
 
 static void value_text(int i, char *out, size_t n) {
     out[0] = 0;
@@ -247,29 +320,25 @@ static void value_text(int i, char *out, size_t n) {
 #else
     case IT_MONITOR: { int m = monitor_index();
         const char *s = m == 0 ? "Auto" : m == 1 ? "Primary" : g_cfg.monitor;   /* -1: the text in bmx2.ini */
+        const char *next = monitor_start_set && strcmp(monitor_start, g_cfg.monitor) ? ", next start" : "";
         size_t len = strlen(s);
-        if (len <= 17) { snprintf(out, n, "%s", s); break; }               /* the value column holds about 17 */
+        if (len <= 17) { snprintf(out, n, "%s%s", s, next); break; }       /* the value column holds about 17, or 30 */
         const char *hash = m >= 2 ? strrchr(s, '#') : NULL;                /* "Name#2": the #2 stays visible */
         size_t keep = hash && strlen(hash) <= 3 ? 14 - strlen(hash) : 14;
         while (keep > 0 && ((unsigned char)s[keep] & 0xc0) == 0x80) keep--;   /* not inside a UTF-8 character */
-        snprintf(out, n, "%.*s...%s", (int)keep, s, hash && strlen(hash) <= 3 ? hash : ""); break; }
+        snprintf(out, n, "%.*s...%s%s", (int)keep, s, hash && strlen(hash) <= 3 ? hash : "", next); break; }
 #endif
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
     case IT_PAD1: snprintf(out, n, "%s", g_cfg.pad1 ? "Gamepad 1" : "Keyboard"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
     case IT_DEADZONE: if (g_cfg.deadzone < 0) snprintf(out, n, "%s", "Default (24%)"); else snprintf(out, n, "%d%%", g_cfg.deadzone); break;
-    case IT_LICENCES: snprintf(out, n, "%s", "View"); break;
     case IT_PAD2: snprintf(out, n, "%s", !g_cfg.pad2 ? "Off" : g_cfg.pad1 ? "Gamepad 2" : "Gamepad 1"); break;
-#ifdef __ANDROID__   /* the app names its own version (Android's app info) unless it passes BMX2_VERSION */
-    case IT_VERSION: if (!strcmp(g_version, "development build")) snprintf(out, n, "%s", "See the app's info");
-                     else snprintf(out, n, strlen(g_version) > 17 ? "%.14s..." : "%s", g_version); break;
+#ifdef __ANDROID__
     case IT_LOGS: snprintf(out, n, "%s", "Not on Android"); break;
     case IT_COPYLOG: snprintf(out, n, "%s", "Not on Android"); break;
 #else
-    case IT_VERSION:   /* the value column is about 330 px at 26 px: a long tag is shortened (the title has it all) */
-        snprintf(out, n, strlen(g_version) > 17 ? "%.14s..." : "%s", g_version); break;
-    case IT_LOGS: snprintf(out, n, "%s", logs_state > 0 ? "Opened" : logs_state == -2 ? "Busy, try again" : logs_state < 0 ? "Could not open" : "Open"); break;
-    case IT_COPYLOG: snprintf(out, n, "%s", copylog_state > 0 ? "Copied" : copylog_state == -1 ? "No log file" : copylog_state < 0 ? "Could not copy" : "Copy"); break;
+    case IT_LOGS: snprintf(out, n, "%s", logs_state > 0 ? "Opened" : logs_state == -2 ? "Busy, try again" : logs_state < 0 ? "Could not open" : ""); break;
+    case IT_COPYLOG: snprintf(out, n, "%s", copylog_state > 0 ? "Copied" : copylog_state == -1 ? "No log file" : copylog_state < 0 ? "Could not copy" : ""); break;
 #endif
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
     case IT_RESET: snprintf(out, n, "%s", reset_state == 1 ? "Press again to reset" : reset_state == 2 ? "Done, saved" :
@@ -449,157 +518,398 @@ static void change(int i, int dir) {
     dirty[i] = 1;
 }
 
-/* ---- the picture: GDI into a 32-bit bitmap ------------------------------------------- */
+/* ---- the picture: the whole window, shapes drawn here, letters from GDI or font_posix.c ---- */
 static SRWLOCK lock = SRWLOCK_INIT;
 static volatile LONG version = 1;
 static void touched(void) { InterlockedIncrement(&version); }
 int menu_version(void) { return (int)version; }
 
-#define MW 720
-#define ROW 44
-static int menu_h(void) { return 96 + IT_N * ROW + 64; }
-void menu_size(int *w, int *h) { *w = MW; *h = menu_h(); }
+/* the picture for a window of cw x ch: its own size, or that shape at 1440 lines (8192 columns) at most: a larger one
+   is scaled up */
+void menu_size(int cw, int ch, int *w, int *h) {
+    if (cw < 1) cw = 1;
+    if (ch < 1) ch = 1;
+    double k = ch > 1440 ? 1440.0 / ch : 1.0;
+    if (cw * k > 8192) k = 8192.0 / cw;
+    *w = (int)(cw * k + 0.5); *h = (int)(ch * k + 0.5);
+    if (*w < 1) *w = 1;
+    if (*h < 1) *h = 1;
+}
 
 /* rows / values copied under the lock: the renderer may run on the GS stage */
-static struct { int sel, page; char val[IT_N][48]; char lab[IT_N][32]; } snap;   /* page: page_top */
-static int lic_rows(void) { return IT_N * ROW / LIC_LINE; }   /* the page's lines on screen */
+typedef struct { int sel, rail, hover, page, keyboard; int at[IT_N], count[IT_N]; char val[IT_N][64]; } snap_t;   /* page: page_top */
+static snap_t snap;
 static void snapshot(void) {
-    char val[IT_N][48] = { { 0 } }, lab[IT_N][32] = { { 0 } };   /* zeroed past each string: compared whole below */
-    for (int i = 0; i < IT_N; i++) { value_text(i, val[i], sizeof val[i]); snprintf(lab[i], sizeof lab[i], "%s", row_label(i)); }
+    static snap_t s;
+    memset(&s, 0, sizeof s);                 /* zeroed past each string: compared whole below */
+    s.sel = sel; s.rail = on_rail; s.hover = hover; s.page = page_top; s.keyboard = by_keyboard;
+    for (int i = 0; i < IT_N; i++) {
+        value_text(i, s.val[i], sizeof s.val[i]);
+        s.at[i] = choice(i, &s.count[i]);
+    }
     AcquireSRWLockExclusive(&lock);
-    int same = snap.sel == sel && snap.page == page_top && !memcmp(snap.val, val, sizeof val) && !memcmp(snap.lab, lab, sizeof lab);
-    snap.sel = sel; snap.page = page_top; memcpy(snap.val, val, sizeof val); memcpy(snap.lab, lab, sizeof lab);
+    int same = !memcmp(&snap, &s, sizeof s);
+    snap = s;
     ReleaseSRWLockExclusive(&lock);
     if (!same) touched();   /* the presenting thread draws and uploads it again */
 }
 
-/* pix: MW x menu_h() pixels, top row first, RGBA in memory order (alpha set) */
-#ifndef _WIN32
-/* Linux: the same picture with font_posix.c (stb_truetype) instead of GDI */
-int font_init(void);
-void font_fill(u32 *pix, int w, int h, int x0, int y0, int x1, int y1, u32 rgb);
-void font_text(u32 *pix, int w, int h, const char *s, int px, int bold, int x0, int y0, int x1, int y1, int align, u32 rgb);
-#define C3(r, g, b) ((u32)(r) | (u32)(g) << 8 | (u32)(b) << 16)
-void menu_render(u32 *pix) {
-    int w = MW, h = menu_h();
-    font_init();
-    AcquireSRWLockShared(&lock);
-    int s = snap.sel, page = snap.page; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
-    ReleaseSRWLockShared(&lock);
-    font_fill(pix, w, h, 0, 0, w, h, C3(18, 20, 26));
-    font_text(pix, w, h, page >= 0 ? "Licences" : "Paused", 40, 1, 32, 24, w - 32, 80, 0, C3(255, 255, 255));
-    if (page >= 0) {   /* the Licences page */
-        for (int k = 0; k < lic_rows() && page + k < N_LIC; k++) {
-            int y = 96 + k * LIC_LINE;
-            font_text(pix, w, h, lic_text[page + k], 20, 0, 32, y, w - 32, y + LIC_LINE, 0, C3(225, 225, 225));
-        }
-        font_text(pix, w, h, page + lic_rows() < N_LIC ? "Up/Down: scroll (more below)" : N_LIC > lic_rows() ? "Up/Down: scroll" : "", 18, 0, 32, h - 58, w - 32, h - 37, 2, C3(150, 155, 165));
-        font_text(pix, w, h, "Enter/Cross or Esc/Circle: back", 18, 0, 32, h - 37, w - 32, h - 16, 2, C3(150, 155, 165));
-        for (int q = 0; q < w * h; q++) pix[q] = (pix[q] & 0xffffffu) | (232u << 24);
-        return;
-    }
-    for (int i = 0; i < IT_N; i++) {
-        int y = 96 + i * ROW;
-        if (is_header(i)) { font_text(pix, w, h, label[i], 22, 1, 32, y + 10, w - 32, y + ROW, 0, C3(120, 170, 235)); continue; }
-        if (i == s) font_fill(pix, w, h, 20, y, w - 20, y + ROW - 4, C3(40, 92, 170));
-        font_text(pix, w, h, lab[i], 26, 0, 48, y, w / 2 + 40, y + ROW - 4, 0, i == IT_EXIT ? C3(255, 140, 130) : C3(235, 235, 235));
-        if (val[i][0]) {
-            char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES || i == IT_RESET) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
-            font_text(pix, w, h, v, 26, 0, w / 2 - 20, y, w - 48, y + ROW - 4, 1, C3(255, 255, 255));
-        }
-    }
-    /* two lines: one line with both key and PS2 button names runs past the panel in DejaVu Sans */
-    font_text(pix, w, h, "Up/Down: choose   Left/Right: change", 18, 0, 32, h - 58, w - 32, h - 37, 2, C3(150, 155, 165));
-    font_text(pix, w, h, "Enter/Cross: select   Esc/Circle: resume", 18, 0, 32, h - 37, w - 32, h - 16, 2, C3(150, 155, 165));
-    for (int k = 0; k < w * h; k++) pix[k] = (pix[k] & 0xffffffu) | (232u << 24);   /* the panel slightly see-through */
+/* debug: MENU_DUMP=<file.ppm> saves the menu each time it is drawn */
+static void menu_dump(const u32 *pix, int w, int h) {
+    static int init; static const char *d; if (!init) { init = 1; d = getenv("MENU_DUMP"); }
+    FILE *f = d ? fopen(d, "wb") : 0;
+    if (f) { fprintf(f, "P6\n%d %d\n255\n", w, h); for (int k = 0; k < w * h; k++) { u8 rgb[3] = { (u8)pix[k], (u8)(pix[k] >> 8), (u8)(pix[k] >> 16) }; fwrite(rgb, 1, 3, f); } fclose(f); }
 }
-#else
-void menu_render(u32 *pix) {
-    static HDC mdc; static HBITMAP bmp; static u32 *bits; static HFONT f_big, f_norm, f_bold, f_small, f_page;
-    int w = MW, h = menu_h();
-    if (!mdc) {
-        mdc = CreateCompatibleDC(NULL);
+
+/* Drawing: positions are in units of 1/720 of the window's height (less in a narrow window), from the corner of the
+   centred content area. A colour is an RGB() value, which is also the picture's own byte order. */
+#ifndef RGB
+#define RGB(r, g, b) ((u32)(r) | (u32)(g) << 8 | (u32)(b) << 16)
+#endif
+#define C_TEXT RGB(214, 218, 226)
+#define C_DIM RGB(180, 186, 198)
+#define C_WHITE RGB(244, 245, 247)
+#define C_DARK RGB(16, 18, 24)
+#define C_OFF RGB(89, 96, 110)
+#define C_PANEL RGB(29, 34, 48)
+#define C_ACCENT RGB(150, 214, 60)      /* this game's colour */
+enum { F_TITLE, F_BODY, F_BOLD, F_SMALL, F_N };
+/* where things are, in those units: drawn and hit by the mouse from the same numbers */
+enum { TOP = 140, ROW = 56, ROW_H = 52, RAIL = 56, SIGN = 66, GAP = 24, BAR_X = 218, BAR_W = 110 };
+#define SIDE_W(cw) ((cw) >= 1000 ? 360.0f : 280.0f)
+static void layout(int w, int h, float *u, float *ox, float *oy, float *cw) {   /* units, corner, width of the content */
+    *u = (float)h / 720; if (*u > (float)w / 900) *u = (float)w / 900;
+    float vw = (float)w / *u; *cw = vw - 80 < 1120 ? vw - 80 : 1120;
+    *ox = (vw - *cw) / 2; *oy = ((float)h / *u - 720) / 2;
+}
+static volatile LONG less_at;            /* row << 16 | x of its "less" arrow, as last drawn: a click there lowers the value */
+static u32 *px; static int pw, ph;       /* the picture being drawn */
+static float unit, org_x, org_y;         /* pixels per unit; the content area's corner in units */
+
+static void blend(u32 *d, u32 c, float cover) {
+    int a = (int)(cover * 255 + 0.5f);
+    if (a <= 0) return;
+    if (a >= 255) { *d = c | 0xff000000u; return; }
+    int keep = (int)(*d >> 24) * (255 - a) / 255, all = a + keep; u32 o = (u32)all << 24;
+    for (int s = 0; s < 24; s += 8) o |= (u32)(((int)(c >> s & 255) * a + (int)(*d >> s & 255) * keep) / all) << s;
+    *d = o;
+}
+/* a rectangle with corners of radius r, filled, or only its edge (ring units thick) */
+static void rrect(float x, float y, float w, float h, float r, float ring, u32 c) {
+    float x0 = (org_x + x) * unit, y0 = (org_y + y) * unit, hw = w * unit / 2, hh = h * unit / 2, cx = x0 + hw, cy = y0 + hh;
+    r *= unit; ring *= unit;
+    int ix0 = (int)floorf(x0) - 1, iy0 = (int)floorf(y0) - 1, ix1 = (int)ceilf(x0 + 2 * hw) + 1, iy1 = (int)ceilf(y0 + 2 * hh) + 1;
+    if (ix0 < 0) ix0 = 0;
+    if (iy0 < 0) iy0 = 0;
+    if (ix1 > pw) ix1 = pw;
+    if (iy1 > ph) iy1 = ph;
+    for (int j = iy0; j < iy1; j++) for (int i = ix0; i < ix1; i++) {
+        float qx = fabsf(i + 0.5f - cx) - (hw - r), qy = fabsf(j + 0.5f - cy) - (hh - r);
+        float ax = qx > 0 ? qx : 0, ay = qy > 0 ? qy : 0, in = qx > qy ? qx : qy;
+        float d = sqrtf(ax * ax + ay * ay) + (in < 0 ? in : 0) - r;   /* distance to the edge, negative inside */
+        if (ring > 0) d = fabsf(d + ring / 2) - ring / 2;
+        blend(&px[(size_t)j * pw + i], c, d < -0.5f ? 1 : d > 0.5f ? 0 : 0.5f - d);
+    }
+}
+static void circle(float cx, float cy, float r, float ring, u32 c) { rrect(cx - r, cy - r, 2 * r, 2 * r, r, ring, c); }
+/* a line with round ends */
+static void line(float xa, float ya, float xb, float yb, float thick, u32 c) {
+    float ax = (org_x + xa) * unit, ay = (org_y + ya) * unit, bx = (org_x + xb) * unit, by = (org_y + yb) * unit, r = thick * unit / 2;
+    float vx = bx - ax, vy = by - ay, len = vx * vx + vy * vy;
+    int ix0 = (int)((ax < bx ? ax : bx) - r) - 1, iy0 = (int)((ay < by ? ay : by) - r) - 1;
+    int ix1 = (int)((ax > bx ? ax : bx) + r) + 2, iy1 = (int)((ay > by ? ay : by) + r) + 2;
+    if (ix0 < 0) ix0 = 0;
+    if (iy0 < 0) iy0 = 0;
+    if (ix1 > pw) ix1 = pw;
+    if (iy1 > ph) iy1 = ph;
+    for (int j = iy0; j < iy1; j++) for (int i = ix0; i < ix1; i++) {
+        float qx = i + 0.5f - ax, qy = j + 0.5f - ay, t = len > 0 ? (qx * vx + qy * vy) / len : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t; qx -= vx * t; qy -= vy * t;
+        float d = sqrtf(qx * qx + qy * qy) - r;
+        blend(&px[(size_t)j * pw + i], c, d < -0.5f ? 1 : d > 0.5f ? 0 : 0.5f - d);
+    }
+}
+
+/* text: drawn white on black into a small bitmap (tbits, tw x th); its brightness is the ink */
+#define TEXT_H 64
+static u32 *tbits; static int tw, th;
+static const struct { int size, bold, line; } fnt[F_N] = { { 40, 1, 53 }, { 23, 0, 31 }, { 23, 1, 31 }, { 18, 0, 24 } };   /* line: a paragraph's */
+enum { LEFT, RIGHT, CENTRE };   /* font_text's too */
+#ifdef _WIN32
+static HDC tdc; static HBITMAP tbmp; static HFONT font[F_N]; static float font_unit;
+static int text_setup(void) {
+    int w = pw, h = (int)(TEXT_H * unit) + 1;
+    if (!tdc) { tdc = CreateCompatibleDC(NULL); if (!tdc) return 0; SetBkMode(tdc, TRANSPARENT); SetTextColor(tdc, RGB(255, 255, 255)); }
+    if (!tbits || tw != w || th != h) {
         BITMAPINFO bi = { 0 };
         bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
         bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-        bmp = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
-        SelectObject(mdc, bmp);
-        f_big = CreateFontA(-40, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-        f_norm = CreateFontA(-26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-        f_bold = CreateFontA(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-        f_small = CreateFontA(-18, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
-        f_page = CreateFontA(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
+        u32 *bits = NULL; HBITMAP b = CreateDIBSection(tdc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        if (!b || !bits) { if (b) DeleteObject(b); return 0; }
+        SelectObject(tdc, b);
+        if (tbmp) DeleteObject(tbmp);
+        tbmp = b; tbits = bits; tw = w; th = h;
     }
-    if (!bits) { memset(pix, 0, (size_t)w * h * 4); return; }
-    AcquireSRWLockShared(&lock);
-    int s = snap.sel, page = snap.page; char val[IT_N][48], lab[IT_N][32]; memcpy(val, snap.val, sizeof val); memcpy(lab, snap.lab, sizeof lab);
-    ReleaseSRWLockShared(&lock);
-
-    RECT all = { 0, 0, w, h };
-    HBRUSH bg = CreateSolidBrush(RGB(18, 20, 26)), hi = CreateSolidBrush(RGB(40, 92, 170));
-    FillRect(mdc, &all, bg);
-    SetBkMode(mdc, TRANSPARENT);
-    SelectObject(mdc, f_big); SetTextColor(mdc, RGB(255, 255, 255));
-    RECT t = { 32, 24, w - 32, 80 };
-    DrawTextA(mdc, page >= 0 ? "Licences" : "Paused", -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    if (page >= 0) {   /* the Licences page */
-        SelectObject(mdc, f_page); SetTextColor(mdc, RGB(225, 225, 225));
-        for (int k = 0; k < lic_rows() && page + k < N_LIC; k++) {
-            RECT lr = { 32, 96 + k * LIC_LINE, w - 32, 96 + (k + 1) * LIC_LINE };
-            DrawTextA(mdc, lic_text[page + k], -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    if (font_unit != unit) {
+        SelectObject(tdc, GetStockObject(SYSTEM_FONT));   /* a font in use cannot be deleted */
+        for (int i = 0; i < F_N; i++) {
+            if (font[i]) DeleteObject(font[i]);
+            font[i] = CreateFontA(-(int)(fnt[i].size * unit + 0.5f), 0, 0, 0, fnt[i].bold ? FW_SEMIBOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
         }
-        SelectObject(mdc, f_small); SetTextColor(mdc, RGB(150, 155, 165));
-        RECT fr1 = { 32, h - 58, w - 32, h - 37 }, fr2 = { 32, h - 37, w - 32, h - 16 };
-        DrawTextA(mdc, page + lic_rows() < N_LIC ? "Up/Down: scroll (more below)" : N_LIC > lic_rows() ? "Up/Down: scroll" : "", -1, &fr1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
-        DrawTextA(mdc, "Enter/Cross or Esc/Circle: back", -1, &fr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
-    } else
-    for (int i = 0; i < IT_N; i++) {
-        int y = 96 + i * ROW;
-        RECT r = { 20, y, w - 20, y + ROW - 4 };
-        if (is_header(i)) {
-            SelectObject(mdc, f_bold); SetTextColor(mdc, RGB(120, 170, 235));
-            RECT hr = { 32, y + 10, w - 32, y + ROW };
-            DrawTextA(mdc, label[i], -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            continue;
-        }
-        if (i == s) FillRect(mdc, &r, hi);
-        SelectObject(mdc, f_norm);
-        SetTextColor(mdc, i == IT_EXIT ? RGB(255, 140, 130) : RGB(235, 235, 235));
-        RECT lr = { 48, y, w / 2 + 40, y + ROW - 4 };
-        DrawTextA(mdc, lab[i], -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        SetTextColor(mdc, RGB(255, 255, 255));
-        RECT vr = { w / 2 - 20, y, w - 48, y + ROW - 4 };
-        if (val[i][0]) {
-            char v[64];
-            if (i != s || i == IT_EXIT || i == IT_LOGS || i == IT_COPYLOG || i == IT_VERSION || i == IT_LICENCES || i == IT_RESET) snprintf(v, sizeof v, "%s", val[i]); else snprintf(v, sizeof v, "<  %s  >", val[i]);
-            DrawTextA(mdc, v, -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        }
+        font_unit = unit;
     }
-    if (page < 0) {   /* the settings' footer (the page drew its own) */
-        SelectObject(mdc, f_small); SetTextColor(mdc, RGB(150, 155, 165));
-        RECT fr1 = { 32, h - 58, w - 32, h - 37 }, fr2 = { 32, h - 37, w - 32, h - 16 };   /* two lines, as menu_render (Linux) */
-        DrawTextA(mdc, "Up/Down: choose   Left/Right: change", -1, &fr1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);   /* Segoe's line is taller than the 21 px box */
-        DrawTextA(mdc, "Enter/Cross: select   Esc/Circle: resume", -1, &fr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    return 1;
+}
+static float text_w(int f, const char *s) {
+    RECT r = { 0 }; SelectObject(tdc, font[f]);
+    DrawTextA(tdc, s, -1, &r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    return (float)r.right / unit;
+}
+static void ink(int f, const char *s, int w, int h, int how) {
+    RECT r = { 0, 0, w, h }; SelectObject(tdc, font[f]);
+    IntersectClipRect(tdc, 0, 0, w, h);
+    DrawTextA(tdc, s, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | (how == RIGHT ? DT_RIGHT : how == CENTRE ? DT_CENTER : DT_LEFT));
+    SelectClipRgn(tdc, NULL); GdiFlush();
+}
+#else
+#define LOWER 0.9f   /* DejaVu Sans is wider than Segoe UI */
+int font_init(void); float font_width(const char *s, int px, int bold);
+void font_text(u32 *pix, int w, int h, const char *s, int px, int bold, int x0, int y0, int x1, int y1, int align, u32 rgb);
+static int text_setup(void) {
+    int w = pw, h = (int)(TEXT_H * unit) + 1;
+    font_init();   /* no font: the menu without text */
+    if (tbits && tw == w && th == h) return 1;
+    u32 *b = malloc((size_t)w * h * 4);
+    if (!b) return 0;
+    free(tbits); tbits = b; tw = w; th = h;
+    return 1;
+}
+static int font_px(int f) { return (int)((float)fnt[f].size * unit * LOWER + 0.5f); }
+static float text_w(int f, const char *s) { return ceilf(font_width(s, font_px(f), fnt[f].bold)) / unit; }
+static void ink(int f, const char *s, int w, int h, int how) { font_text(tbits, tw, th, s, font_px(f), fnt[f].bold, 0, 0, w, h, how, RGB(255, 255, 255)); }
+#endif
+/* one line in the box x, y, w, h (units), centred up and down; too long for it: cut, with "..." */
+static void text(int f, const char *s, float x, float y, float w, float h, int how, u32 c) {
+    int x0 = (int)((org_x + x) * unit + 0.5f), y0 = (int)((org_y + y) * unit + 0.5f), wd = (int)(w * unit), hd = (int)(h * unit + 0.5f);
+    char cut[128];
+    if (wd > tw) wd = tw;
+    if (hd > th) hd = th;
+    if (!s[0] || wd <= 0 || hd <= 0) return;
+    if (text_w(f, s) > w + 1) {
+        size_t n = strlen(s); if (n > sizeof cut - 4) n = sizeof cut - 4;
+        do {
+            while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80) n--;   /* not inside a UTF-8 character */
+            snprintf(cut, sizeof cut, "%.*s...", (int)n, s);
+        } while (n > 0 && text_w(f, cut) > w && n--);
+        s = cut;
     }
-    DeleteObject(bg); DeleteObject(hi);
-    GdiFlush();
-    /* BGRX -> RGBA with the panel slightly see-through */
-    for (int k = 0; k < w * h; k++) {
-        u32 c = bits[k];
-        pix[k] = ((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16) | (232u << 24);
+    for (int j = 0; j < hd; j++) memset(tbits + (size_t)j * tw, 0, (size_t)wd * 4);
+    ink(f, s, wd, hd, how);
+    for (int j = 0; j < hd; j++) for (int i = 0; i < wd; i++) {
+        u32 a = tbits[(size_t)j * tw + i] >> 8 & 255; int dx = x0 + i, dy = y0 + j;
+        if (a && dx >= 0 && dy >= 0 && dx < pw && dy < ph) blend(&px[(size_t)dy * pw + dx], c, a / 255.0f);
     }
 }
+/* a paragraph w wide, broken at spaces; draw 0 only measures. Returns its height */
+static float para(int f, const char *s, float x, float y, float w, u32 c, int draw) {
+    float y0 = y, lh = (float)fnt[f].line; char ln[128];
+    while (*s) {
+        size_t best = 0, k = 0;
+        for (;;) {
+            while (s[k] && s[k] != ' ') k++;
+            if (k >= sizeof ln) break;
+            memcpy(ln, s, k); ln[k] = 0;
+            if (best && text_w(f, ln) > w) break;
+            best = k;
+            if (!s[k]) break;
+            k++;
+        }
+        if (!best) best = sizeof ln - 1;   /* one endless word */
+        memcpy(ln, s, best); ln[best] = 0;
+        if (draw) text(f, ln, x, y, w + 1, lh, LEFT, c);
+        for (s += best; *s == ' ';) s++;
+        y += lh;
+    }
+    return y - y0;
+}
+
+/* the tab's sign, about 28 units wide, around cx, cy */
+static void tab_sign(int t, float cx, float cy, u32 c) {
+    switch (t) {
+    case TAB_GAME:
+        rrect(cx - 15, cy - 9, 30, 19, 8, 2.4f, c);
+        line(cx - 8, cy, cx - 2, cy, 2.2f, c); line(cx - 5, cy - 3, cx - 5, cy + 3, 2.2f, c);
+        circle(cx + 5, cy + 2, 1.8f, 0, c); circle(cx + 9, cy - 2, 1.8f, 0, c); break;
+    case TAB_DISPLAY: rrect(cx - 14, cy - 12, 28, 19, 3, 2.4f, c); line(cx, cy + 7, cx, cy + 12, 2.4f, c); line(cx - 6, cy + 12, cx + 6, cy + 12, 2.4f, c); break;
+    case TAB_SOUND:
+        for (int k = 0; k < 5; k++) { static const float len[5] = { 4, 9, 12, 7, 3 }; line(cx - 12 + 6 * k, cy - len[k], cx - 12 + 6 * k, cy + len[k], 2.8f, c); }
+        break;
+    case TAB_CONTROLS:
+        for (int k = 0; k < 3; k++) {
+            static const float knob[3] = { 5, -5, 3 }; float y = cy - 8 + 8 * k, kx = cx + knob[k];
+            line(cx - 12, y, kx - 4, y, 2.2f, c); line(kx + 4, y, cx + 12, y, 2.2f, c); circle(kx, y, 3.6f, 2, c);
+        }
+        break;
+    default: circle(cx, cy, 13, 2.4f, c); text(F_BOLD, "?", cx - 13, cy - 14, 26, 26, CENTRE, c); break;
+    }
+}
+
+/* one hint of the bottom line: a key cap or a pad button's sign ("X" cross, "O" circle, "^" triangle), then what it does.
+   Returns where the next one starts */
+static float hint(float x, const char *cap, const char *cap2, const char *what) {
+    float y = 655;
+    for (int k = 0; k < 2; k++, cap = cap2) {
+        if (!cap) break;
+        float cx = x + 13, cy = y + 13;
+        if (!strcmp(cap, "X") || !strcmp(cap, "O") || !strcmp(cap, "^")) {
+            circle(cx, cy, 13, 1.6f, C_DIM);
+            if (*cap == 'X') { line(cx - 4.5f, cy - 4.5f, cx + 4.5f, cy + 4.5f, 2, C_WHITE); line(cx - 4.5f, cy + 4.5f, cx + 4.5f, cy - 4.5f, 2, C_WHITE); }
+            else if (*cap == 'O') circle(cx, cy, 6, 2, C_WHITE);
+            else { line(cx, cy - 6.5f, cx - 6, cy + 4, 2, C_WHITE); line(cx, cy - 6.5f, cx + 6, cy + 4, 2, C_WHITE); line(cx - 6, cy + 4, cx + 6, cy + 4, 2, C_WHITE); }
+            x += 32;
+        } else {
+            float w = text_w(F_SMALL, cap) + 16; if (w < 26) w = 26;
+            rrect(x, y, w, 26, 6, 1.6f, C_DIM); text(F_SMALL, cap, x, y, w, 25, CENTRE, C_WHITE);
+            x += w + 6;
+        }
+    }
+    float w = text_w(F_SMALL, what) + 4;
+    text(F_SMALL, what, x + 2, y, w, 25, LEFT, C_DIM);
+    return x + w + 24;
+}
+
+/* the right side of a setting's row: a switch, or its value between two arrows on the chosen row */
+static void row_value(const snap_t *sn, int i, float right, float y, float h, float room) {
+    int on = i == sn->sel && !sn->rail; u32 c = on ? C_DARK : C_WHITE; float cy = y + h / 2;
+    if (is_switch(i)) {
+        int yes = sn->at[i] == 1;
+        rrect(right - 46, cy - 13, 46, 26, 13, 0, yes ? C_ACCENT : C_OFF);
+        circle(yes ? right - 13 : right - 33, cy, 9, 0, RGB(255, 255, 255));
+        return;
+    }
+    if (!settable(i)) {
+        if (sn->val[i][0]) text(F_BODY, sn->val[i], right - room, y, room, h - 2, RIGHT, c);
+        else if (i == IT_ABOUT) { line(right - 9, cy - 6, right - 3, cy, 2.2f, c); line(right - 3, cy, right - 9, cy + 6, 2.2f, c); }
+        return;
+    }
+    float w = text_w(F_BODY, sn->val[i]) + 2, max = room - 44;
+    if (w > max) w = max;
+    float x = right - (on ? 22 : 0) - w;
+    text(F_BODY, sn->val[i], x, y, w, h - 2, RIGHT, c);
+    if (on) {
+        line(right - 9, cy - 6, right - 3, cy, 2.2f, c); line(right - 3, cy, right - 9, cy + 6, 2.2f, c);
+        x -= 22; InterlockedExchange(&less_at, i << 16 | (int)x); line(x + 9, cy - 6, x + 3, cy, 2.2f, c); line(x + 3, cy, x + 9, cy + 6, 2.2f, c);
+    }
+    if (i == IT_VOLUME) {
+        x = right - BAR_X;            /* a fixed place: the bar must not move with the number */
+        rrect(x, cy - 3, BAR_W, 6, 3, 0, C_OFF);
+        if (sn->at[i] > 0) rrect(x, cy - 3, BAR_W * sn->at[i] / 100.0f, 6, 3, 0, C_ACCENT);
+    }
+}
+
+static const char *const tab_help[TAB_N] = {
+    "Resume, resetting and leaving the game.", "The window, sharpness and shape of the picture.",
+    "How loud the game is.", "Who plays with what, vibration and the sticks.",
+    "The log for problem reports, the version and the licences.",
+};
+
+static void draw_main(const snap_t *sn, float cw) {
+    int s = sn->sel, t = tab_of(s); const float top = TOP, gap = GAP, rail = RAIL;
+    float side = SIDE_W(cw), rx = rail + gap, rw = cw - rx - side - gap, sx = cw - side;
+    for (int k = 0; k < TAB_N; k++) {
+        float y = top + SIGN * k;
+        if (k == t) rrect(0, y, rail, rail, 16, 0, sn->rail ? C_WHITE : C_ACCENT);
+        else if (k == sn->hover) rrect(0, y, rail, rail, 16, 0, C_OFF);
+        tab_sign(k, rail / 2, y + rail / 2, k == t ? C_DARK : k == sn->hover ? C_WHITE : C_DIM);
+    }
+    for (int i = tab_first[t]; i < tab_first[t + 1]; i++) {
+        float y = top + ROW * (float)(i - tab_first[t]), h = ROW_H; int on = i == s && !sn->rail;
+        if (on) rrect(rx, y, rw, h, 14, 0, C_WHITE);
+        float lw = text_w(on ? F_BOLD : F_BODY, label[i]) + 4;
+        text(on ? F_BOLD : F_BODY, label[i], rx + 18, y, lw, h - 2, LEFT,
+             i == IT_EXIT ? on ? RGB(176, 32, 40) : RGB(255, 140, 130) : on ? C_DARK : C_TEXT);
+        row_value(sn, i, rx + rw - 18, y, h, rw - 36 - lw - 10);
+    }
+    int kb = sn->keyboard; float x;
+    if (sn->rail) {   /* what the section holds */
+        float in = side - 48, hh = para(F_SMALL, tab_help[t], 0, 0, in, 0, 0);
+        rrect(sx, top, side, 24 + 44 + 34 + hh + 24, 18, 0, C_PANEL);
+        tab_sign(t, sx + 24 + 15, top + 24 + 15, C_ACCENT);
+        text(F_BOLD, tab_name[t], sx + 24, top + 68, in, 32, LEFT, C_WHITE);
+        para(F_SMALL, tab_help[t], sx + 24, top + 102, in, C_TEXT, 1);
+        x = hint(0, "Up", "Down", "Section"); x = hint(x, "Right", NULL, "Open"); hint(x, kb ? "Esc" : "O", NULL, "Resume");
+        return;
+    }
+    /* what the chosen row does */
+    const char *v = sn->val[s]; int n = settable(s) && s != IT_VOLUME ? sn->count[s] : 0;
+    float in = side - 48, hh = para(F_SMALL, help[s], 0, 0, in, 0, 0), vh = v[0] ? para(F_BODY, v, 0, 0, in, 0, 0) + 8 : 0;
+    float nh = para(F_BOLD, label[s], 0, 0, in, 0, 0);
+    rrect(sx, top, side, 24 + 34 + 10 + nh + 6 + vh + hh + (n ? 24 : 0) + 24, 18, 0, C_PANEL);
+    float y = top + 24;
+    tab_sign(t, sx + 24 + 15, y + 15, C_ACCENT); y += 44;
+    para(F_BOLD, label[s], sx + 24, y, in, C_WHITE, 1); y += nh + 6;
+    if (v[0]) { para(F_BODY, v, sx + 24, y, in, C_ACCENT, 1); y += vh; }
+    para(F_SMALL, help[s], sx + 24, y, in, C_TEXT, 1); y += hh + 18;
+    float pip = n ? (in - 6 * (float)(n - 1)) / (float)n : 0; if (pip > 26) pip = 26;
+    for (int k = 0; k < n; k++) rrect(sx + 24 + (pip + 6) * (float)k, y, pip, 5, 2.5f, 0, k == sn->at[s] ? C_ACCENT : C_OFF);
+
+    x = hint(0, kb ? "Q" : "L1", kb ? "E" : "R1", "Section");
+    x = hint(x, kb ? "Enter" : "X", NULL, "Select");
+    x = hint(x, kb ? "Esc" : "O", NULL, s == IT_RESUME ? "Resume" : "Back");
+    if (settable(s)) x = hint(x, kb ? "Del" : "^", NULL, "Default");
+    if (!settable(s) || s == tab_first[t]) hint(x, settable(s) ? "Up" : "Left", NULL, "Sections");
+}
+
+/* the Version and licences page: from line page_top on, in two columns where they fit; scrolls when not all lines do */
+static void draw_about(const snap_t *sn, float cw) {
+    const float top = 128, lh = 23, col = (cw - 24) / 2; const int rows = 22;
+    float widest = 0; for (int k = 0; k < N_LIC; k++) { float w = text_w(F_SMALL, lic_text[k]); if (w > widest) widest = w; }
+    int cols = widest <= col ? 2 : 1, last = N_LIC + 2 - rows * cols, from = sn->page;
+    if (last < 0) last = 0;
+    if (from > last) from = last;   /* the window grew */
+    InterlockedExchange(&page_last, last);
+    for (int k = 0; k < rows * cols && from + k < N_LIC + 2; k++) {
+        char ver[96]; int n = from + k - 2;   /* the version, an empty line, the licences */
+#ifdef __ANDROID__   /* the app names its own version unless it passes BMX2_VERSION */
+        if (!strcmp(g_version, "development build")) snprintf(ver, sizeof ver, "%s", "Version: see the app's info"); else
 #endif
+        snprintf(ver, sizeof ver, "Version: %s", g_version);
+        if (n != -1) text(F_SMALL, n < 0 ? ver : lic_text[n], (float)(k / rows) * (col + 24), top + lh * (float)(k % rows), cols == 2 ? col : cw, lh, LEFT, n < 0 ? C_ACCENT : C_TEXT);
+    }
+    float x = hint(0, sn->keyboard ? "Esc" : "O", NULL, "Back");
+    if (last) hint(x, "Up", "Down", from < last ? "Scroll: more below" : "Scroll");
+}
+
+/* pix: w x h pixels (menu_size), top row first, RGBA in memory order, alpha not multiplied in */
+void menu_render(u32 *pix, int w, int h) {
+    px = pix; pw = w; ph = h;
+    float cw; layout(w, h, &unit, &org_x, &org_y, &cw);
+    if (!text_setup()) { memset(pix, 0, (size_t)w * h * 4); touched(); return; }   /* out of memory: a new version, so the renderer asks again (Codex) */
+    for (size_t k = 0; k < (size_t)w * h; k++) pix[k] = RGB(11, 13, 18) | 195u << 24;   /* the game shows through, dimmed */
+    static snap_t sn;
+    AcquireSRWLockShared(&lock);
+    sn = snap;
+    ReleaseSRWLockShared(&lock);
+    text(F_SMALL, "Dave Mirra Freestyle BMX 2", 0, 36, 500, 26, LEFT, C_DIM);
+    text(F_TITLE, sn.page >= 0 ? label[IT_ABOUT] : tab_name[tab_of(sn.sel)],
+         0, 60, cw - 120, 56, LEFT, C_WHITE);
+    float px0 = cw - text_w(F_SMALL, "Paused") - 4;
+    text(F_SMALL, "Paused", px0, 36, cw - px0, 26, LEFT, C_DIM);
+    line(px0 - 18, 44, px0 - 18, 55, 3, C_DIM); line(px0 - 11, 44, px0 - 11, 55, 3, C_DIM);
+    if (sn.page >= 0) draw_about(&sn, cw);
+    else draw_main(&sn, cw);
+    menu_dump(pix, w, h);
+}
 
 /* ---- input --------------------------------------------------------------------------- */
-enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_CLOSE };   /* A_CLOSE: F1, closes even from the Licences page */
+enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_CLEAR, A_PREV, A_NEXT, A_CLOSE };   /* A_CLOSE: F1 or Back+Start, closes from anywhere */
 static int keyq[16], nkeys;
+static int arrow_fresh[4];   /* this menu saw a fresh press of that arrow: only then does holding it repeat */
 
 /* from the window procedure: 1 = the menu took the key */
 /* Android: the phone's Back button (the app's UI thread) opens the menu, or backs out of it */
 static volatile int back_request;
-void menu_android_back(void) { if (g_menu_open) back_request = 1; else open_request = 1; }
+void menu_android_back(void) { if (g_menu_open) back_request = 1; else { by_keyboard = 0; open_request = 1; } }
 
 /* F1 opens and closes the menu as Esc does, unless bmx2.ini makes it a PS2 button key */
 static int f1_free(void) {
@@ -610,15 +920,50 @@ int menu_on_key(WPARAM vk, LPARAM l) {
     int repeat = (l >> 30) & 1;           /* auto-repeat of a held key */
     int f1 = vk == VK_F1 && f1_free();
     if (!g_menu_open) {
-        if (vk == VK_ESCAPE || f1) { if (!repeat) open_request = 1; return 1; }
+        if (vk == VK_ESCAPE || f1) { if (!repeat) { open_request = 1; by_keyboard = 1; } return 1; }
         return 0;
     }
-    if (repeat && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == VK_BACK || f1)) return 1;   /* arrows repeat */
+    if (repeat && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == VK_BACK || vk == VK_DELETE || vk == 'Q' || vk == 'E' || f1)) return 1;   /* arrows repeat */
+    if (vk >= VK_LEFT && vk <= VK_DOWN) {   /* VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN are 0x25..0x28 */
+        if (!repeat) arrow_fresh[vk - VK_LEFT] = 1;
+        else if (!arrow_fresh[vk - VK_LEFT]) return 1;
+    }
     int a = vk == VK_UP ? A_UP : vk == VK_DOWN ? A_DOWN : vk == VK_LEFT ? A_LEFT : vk == VK_RIGHT ? A_RIGHT :
             vk == VK_RETURN || vk == VK_SPACE ? A_OK : vk == VK_ESCAPE || vk == VK_BACK ? A_BACK :
-            f1 ? A_CLOSE : A_NONE;
+            vk == VK_DELETE ? A_CLEAR : vk == 'Q' ? A_PREV : vk == 'E' ? A_NEXT : f1 ? A_CLOSE : A_NONE;
+    if (a != A_NONE) by_keyboard = 1;
     if (a != A_NONE && nkeys < 16) keyq[nkeys++] = a;
     return 1;
+}
+
+/* the mouse, from the window procedure (this thread): a move (click 0), left (1) or right (2) click at x, y of a client area w x h. It waits
+   in the key queue, so it keeps its place among the keys: A_MOUSE | click | y + 4096 | x + 4096, in menu units */
+#define A_MOUSE (1 << 30)
+#define A_CLICK (1 << 28)
+#define A_RCLICK (1 << 29)   /* right: the value before, less volume */
+static float mouse_cw;
+#ifdef _WIN32
+static DWORD mouse_pos;
+#endif
+static void queue_mouse(int click, int x, int y, int w, int h) {
+    if (w < 1 || h < 1) return;
+    int mw, mh; menu_size(w, h, &mw, &mh);   /* the picture's own size, as menu_render has it */
+    float u, ox, oy; layout(mw, mh, &u, &ox, &oy, &mouse_cw);
+    int mx = (int)floorf((float)x * mw / w / u - ox) + 4096, my = (int)floorf((float)y * mh / h / u - oy) + 4096;
+    if (mx < 0 || mx > 16383 || my < 0 || my > 16383) return;
+    int a = A_MOUSE | (click == 1 ? A_CLICK : click ? A_RCLICK : 0) | my << 14 | mx;
+    by_keyboard = 1;
+    if (nkeys && keyq[nkeys - 1] & A_MOUSE && !(keyq[nkeys - 1] & (A_CLICK | A_RCLICK))) keyq[nkeys - 1] = a;   /* only the last move counts */
+    else if (nkeys < 16) keyq[nkeys++] = a;
+}
+void menu_on_mouse(int click, int x, int y, int w, int h) {
+    if (!g_menu_visible) return;
+#ifdef _WIN32
+    DWORD at = GetMessagePos();
+    if (!click && at == mouse_pos) return;   /* Windows also sends moves when only the window changed */
+    mouse_pos = at;
+#endif
+    queue_mouse(click, x, y, w, h);
 }
 
 /* pad: newly pressed buttons, held d-pad repeats */
@@ -628,40 +973,56 @@ int menu_on_key(WPARAM vk, LPARAM l) {
 #define XB_RIGHT 0x0008
 #define XB_START 0x0010
 #define XB_BACK 0x0020
+#define XB_LB 0x0100
+#define XB_RB 0x0200
 #define XB_A 0x1000
 #define XB_B 0x2000
+#define XB_Y 0x8000
 static int pad_prev;
 static DWORD repeat_at;
+static int rep_armed;   /* a direction was pressed (an edge): only then does holding repeat */
 static int pad_actions(int *out, int max) {
     int b = pad_menu_buttons(), n = 0, now = b & ~pad_prev;
     { void pad_shot_held(int held); pad_shot_held((b & PAD_SHOT_BIT) != 0); }   /* Share/Capture while paused (pad.c) */
     DWORD t = GetTickCount();
     int dirs = b & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT);
-    if (now & dirs) repeat_at = t + 350;
-    else if (dirs && (int)(t - repeat_at) >= 0) { now |= dirs; repeat_at = t + 110; }
+    if (now & dirs) { repeat_at = t + 350; rep_armed = 1; }
+    else if (!dirs) rep_armed = 0;
+    else if (rep_armed && (int)(t - repeat_at) >= 0) { now |= dirs; repeat_at = t + 110; }
     pad_prev = b;
     if (now & XB_UP && n < max) out[n++] = A_UP;
     if (now & XB_DOWN && n < max) out[n++] = A_DOWN;
     if (now & XB_LEFT && n < max) out[n++] = A_LEFT;
     if (now & XB_RIGHT && n < max) out[n++] = A_RIGHT;
-    if (now & XB_A && n < max) out[n++] = A_OK;
-    if (now & (XB_B | PAD_MENU_CHORD) && n < max) out[n++] = A_BACK;
+    if (now & XB_A && !(now & dirs) && n < max) out[n++] = A_OK;   /* not on a row another pad moved to in the same poll */
+    if (now & XB_Y && !(now & dirs) && n < max) out[n++] = A_CLEAR;
+    if (now & XB_LB && n < max) out[n++] = A_PREV;
+    if (now & XB_RB && n < max) out[n++] = A_NEXT;
+    if (now & PAD_MENU_CHORD && n < max) out[n++] = A_CLOSE;
+    else if (now & XB_B && n < max) out[n++] = A_BACK;
+    if (n) by_keyboard = 0;
     return n;
 }
 
 static int held_any(void) {
-    int b = pad_menu_buttons() & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT | XB_START | XB_BACK | XB_A | XB_B);
+    int b = pad_menu_buttons() & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT | XB_START | XB_BACK | XB_LB | XB_RB | XB_A | XB_B | XB_Y);
     if (b) return 1;
     if (!gsgl_has_focus()) return 0;
-    static const int vk[] = { VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_BACK };
+    static const int vk[] = { VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_BACK, VK_DELETE, 'Q', 'E', VK_LBUTTON, VK_RBUTTON };
     for (unsigned k = 0; k < sizeof vk / sizeof vk[0]; k++) if (GetAsyncKeyState(vk[k]) & 0x8000) return 1;
     return 0;
 }
 
-static void move(int d) {
-    exit_armed = 0; reset_state = 0;
-    do { sel = (sel + d + IT_N) % IT_N; } while (is_header(sel));
+static void go(int i) { sel = i; exit_armed = reset_state = 0; }
+static void move(int d) {   /* up / down inside the tab */
+    int t = tab_of(sel), a = tab_first[t], n = tab_first[t + 1] - a;
+    go(a + (sel - a + d + n) % n);
 }
+static void move_tab(int d) { go(tab_first[(tab_of(sel) + d + TAB_N) % TAB_N]); }
+
+/* between the rows and the section signs. A direction still held must be pressed again: it would go on to change a
+   section or a value there */
+static void to_rail(int on) { on_rail = on; go(sel); memset(arrow_fresh, 0, sizeof arrow_fresh); rep_armed = 0; }
 
 /* write the settings changed and not yet saved into bmx2.ini (on close, on
    Exit game and when the window is closed). A failed write (bmx2.ini locked
@@ -678,7 +1039,36 @@ int menu_save_pending(void) {
     return 1;
 }
 
-static int ntest;              /* MENU_TEST, below */
+/* a mouse action: moves the choice to what is under it and returns what a click does there; other actions pass through */
+static int mouse_act(int a) {
+    if (!(a & A_MOUSE)) { if (a != A_NONE) hover = -1; return a; }
+    int click = a & A_CLICK, back = a & A_RCLICK, x = (a & 16383) - 4096, y = (a >> 14 & 16383) - 4096;
+    hover = -1;
+    LONG less = less_at; int lx = less & 0xffff, lrow = less >> 16, on_less = x >= lx - 10 && x < lx + 22;
+    if (page_top >= 0) return click ? A_BACK : A_NONE;   /* the licences */
+    if (y < TOP) return A_NONE;
+    if (x >= 0 && x < RAIL) {
+        int t = (y - TOP) / SIGN;
+        if (t >= TAB_N || (y - TOP) % SIGN >= RAIL) return A_NONE;
+        hover = t;
+        if (click) { if (t != tab_of(sel)) go(tab_first[t]); to_rail(1); hover = -1; }
+        return A_NONE;
+    }
+    int t = tab_of(sel), i = tab_first[t] + (y - TOP) / ROW, right = (int)(mouse_cw - SIDE_W(mouse_cw)) - GAP;
+    if (x < RAIL + GAP || x >= right || (y - TOP) % ROW >= ROW_H || i >= tab_first[t + 1]) return A_NONE;
+    int was = i == sel && !on_rail;   /* only then its arrows are drawn */
+    if (!was) { on_rail = 0; go(i); }   /* not on every move: it would take back "Press again" */
+    if (back) return settable(i) ? A_LEFT : A_NONE;   /* Left on another row would go to the section signs */
+    if (!click) return A_NONE;
+    if (i == IT_VOLUME && x >= right - 18 - BAR_X - 6 && x < right - 18 - BAR_X + BAR_W + 6) {   /* on the bar: that volume, in tens */
+        int v = ((x - (right - 18 - BAR_X)) * 10 + BAR_W / 2) / BAR_W * 10; v = v < 0 ? 0 : v > 100 ? 100 : v;
+        if (v != g_spu_volume) { g_spu_volume = v; dirty[i] = 1; }
+        return A_NONE;
+    }
+    return settable(i) && !is_switch(i) && was && lrow == i && on_less ? A_LEFT : A_OK;
+}
+
+static int ntest;              /* MENU_TEST: number of steps, 0 without a test */
 static int test_next(void);
 
 /* ---- the pause loop ---------------------------------------------------------------- */
@@ -687,7 +1077,12 @@ static void run_menu(void) {
     { extern volatile int g_fast_forward; __atomic_store_n(&g_fast_forward, 0, __ATOMIC_RELEASE); }   /* paused: vsync back on (kernel.c reads Tab again after) */
     back_request = 0;                       /* a Back pressed while the last menu closed is not for this one */
     pad_rumble_stop();
-    sel = IT_RESUME; exit_armed = 0; reset_state = 0; nkeys = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
+    on_rail = 0; hover = -1; go(IT_RESUME);
+#ifdef _WIN32
+    { POINT q; if (GetCursorPos(&q)) mouse_pos = (DWORD)MAKELONG(q.x, q.y); }   /* where it lies chooses nothing until it moves */
+#endif
+    memset(arrow_fresh, 0, sizeof arrow_fresh); rep_armed = 0;
+    nkeys = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
     logs_state = 0; copylog_state = 0;            /* a Log folder / Copy log result shows in the menu it was asked in */
     if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
@@ -715,19 +1110,35 @@ static void run_menu(void) {
         if (back_request && n < 24) { back_request = 0; act[n++] = A_BACK; }
         if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 24) act[n++] = t; }
         for (int k = 0; k < n && !done; k++) {
-            if (page_top >= 0) {   /* the Licences page: Up/Down scroll, OK / Back / Left return to the rows */
-                int last = N_LIC - lic_rows(); if (last < 0) last = 0;
-                if (act[k] == A_UP && page_top > 0) page_top--;
-                else if (act[k] == A_DOWN && page_top < last) page_top++;
-                else if (act[k] == A_OK || act[k] == A_BACK || act[k] == A_LEFT) page_top = -1;
-                else if (act[k] == A_CLOSE) { page_top = -1; done = 1; }
+            int a = mouse_act(act[k]);
+            if (page_top >= 0) {   /* the licences: Up/Down scroll, OK / Back / Left return to the rows */
+                int last = (int)page_last; if (page_top > last) page_top = last;
+                if (a == A_UP && page_top > 0) page_top--;
+                else if (a == A_DOWN && page_top < last) page_top++;
+                else if (a == A_OK || a == A_BACK || a == A_LEFT) page_top = -1;
+                else if (a == A_CLOSE) { page_top = -1; done = 1; }
                 continue;
             }
-            switch (act[k]) {
+            if (on_rail) {   /* the section signs: up and down choose, right or OK goes to the rows */
+                if (a == A_UP || a == A_PREV) move_tab(-1);
+                else if (a == A_DOWN || a == A_NEXT) move_tab(1);
+                else if (a == A_RIGHT || a == A_OK) { to_rail(0); n = 0; }
+                else if (a == A_BACK || a == A_CLOSE) done = 1;
+                continue;
+            }
+            /* Left changes a setting's value, so from there the way over is Up from the top row */
+            if ((a == A_LEFT && !settable(sel)) || (a == A_UP && sel == tab_first[tab_of(sel)])) { to_rail(1); n = 0; break; }
+            switch (a) {
             case A_UP: move(-1); break;
             case A_DOWN: move(1); break;
-            case A_LEFT: case A_RIGHT: change(sel, act[k] == A_LEFT ? -1 : 1); break;
-            case A_BACK: case A_CLOSE: done = 1; break;
+            case A_LEFT: case A_RIGHT: change(sel, a == A_LEFT ? -1 : 1); break;
+            case A_PREV: move_tab(-1); break;
+            case A_NEXT: move_tab(1); break;
+            case A_CLEAR: set_default(sel); break;
+            case A_BACK:   /* one level back: the section signs first; from Resume, where the menu opens, out */
+                if (sel == IT_RESUME) done = 1; else { to_rail(1); n = 0; }
+                break;
+            case A_CLOSE: done = 1; break;
             case A_OK:
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_EXIT) {
@@ -738,8 +1149,8 @@ static void run_menu(void) {
                     logs_state = open_log_folder();
                     LOG("menu: log folder %s\n", logs_state > 0 ? "opened" : logs_state == -2 ? "busy (4 openers running)" : "could not be opened");
 #endif
-                } else if (sel == IT_LICENCES) {
-                    page_top = 0;
+                } else if (sel == IT_ABOUT) {
+                    page_top = 0; n = 0;   /* a second click must not hit a page not drawn yet */
                 } else if (sel == IT_RESET) {   /* two presses, as Exit game; saved at once, so the row tells */
                     if (reset_state == 1 && pass > armed_pass) { reset_defaults(); reset_state = menu_save_pending() ? 2 : 3; }
                     else if (reset_state == 0) { reset_state = 1; armed_pass = pass; }
@@ -768,7 +1179,8 @@ static void run_menu(void) {
 }
 
 /* MENU_TEST=<frame>:<key>,<key>,... (debug): open the menu at that frame and
-   feed it one key every 4 passes: up down left right ok back */
+   feed it one key every 4 passes: up down left right ok back clear prev next;
+   m<x>x<y> moves the mouse there, c<x>x<y> clicks there, r<x>x<y> with the right button (pixels of the window) */
 static int test_keys[64], ntest = -1, test_pos; static u64 test_at;
 static void test_load(void) {
     ntest = 0;
@@ -779,17 +1191,22 @@ static void test_load(void) {
     while (p && *p && ntest < 64) {
         p++;
         int a = !strncmp(p, "up", 2) ? A_UP : !strncmp(p, "down", 4) ? A_DOWN : !strncmp(p, "left", 4) ? A_LEFT :
-                !strncmp(p, "right", 5) ? A_RIGHT : !strncmp(p, "ok", 2) ? A_OK : !strncmp(p, "back", 4) ? A_BACK : A_NONE;
+                !strncmp(p, "right", 5) ? A_RIGHT : !strncmp(p, "ok", 2) ? A_OK : !strncmp(p, "back", 4) ? A_BACK : !strncmp(p, "close", 5) ? A_CLOSE : !strncmp(p, "clear", 5) ? A_CLEAR :
+                !strncmp(p, "prev", 4) ? A_PREV : !strncmp(p, "next", 4) ? A_NEXT : A_NONE;
+        int x, y; if (a == A_NONE && (*p == 'm' || *p == 'c' || *p == 'r') && sscanf(p + 1, "%dx%d", &x, &y) == 2) a = A_MOUSE | (*p == 'c' ? A_CLICK : *p == 'r' ? A_RCLICK : 0) | (y & 16383) << 14 | (x & 16383);
         if (a != A_NONE) test_keys[ntest++] = a;
         p = strchr(p, ',');
     }
     LOG("menu: test at frame %llu with %d keys\n", (unsigned long long)test_at, ntest);
 }
 /* run_menu asks for the next scripted key (A_NONE: none this pass) */
+void gsgl_client_size(int *w, int *h);
 static int test_next(void) {
     static int pass;
     if (test_pos >= ntest || ++pass % 4) return A_NONE;
-    return test_keys[test_pos++];
+    int a = test_keys[test_pos++];
+    if (a & A_MOUSE) { int w, h; gsgl_client_size(&w, &h); queue_mouse(a & A_CLICK ? 1 : a & A_RCLICK ? 2 : 0, a & 16383, a >> 14 & 16383, w, h); return A_NONE; }
+    return a;
 }
 
 /* pad.c: a player's gamepad was disconnected: open the menu at this vblank (EE thread, as pad.c) */
@@ -804,7 +1221,7 @@ void menu_vsync(void) {
     int b = pad_menu_buttons();
     static int combo_prev;
     int combo = (b & PAD_MENU_CHORD) != 0;
-    if (combo && !combo_prev) open_request = 1;
+    if (combo && !combo_prev) { open_request = 1; by_keyboard = 0; }
     combo_prev = combo;
     if (!open_request) return;
     open_request = 0;

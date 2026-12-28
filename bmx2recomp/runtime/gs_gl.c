@@ -230,8 +230,13 @@ void gsgl_watch_program(void) {
 }
 
 int gsgl_screenshot_key_free(void); void gsgl_request_screenshot(void);   /* F12 screenshots, below */
+void menu_on_mouse(int click, int x, int y, int w, int h);
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) {   /* the in-game menu */
+        RECT r; if (GetClientRect(h, &r)) menu_on_mouse(m == WM_LBUTTONDOWN ? 1 : m == WM_RBUTTONDOWN ? 2 : 0, (short)LOWORD(l), (short)HIWORD(l), r.right, r.bottom);
+    }
     switch (m) {
+    case WM_MOUSEACTIVATE: { extern volatile int g_menu_visible; if (g_menu_visible && LOWORD(l) == HTCLIENT) return MA_ACTIVATEANDEAT; break; }   /* the click that brings the window back chooses nothing */
     case WM_KEYDOWN:
         if (w == VK_F11) { set_fullscreen(h, !is_full); return 0; }
         if (w == VK_F12 && gsgl_screenshot_key_free()) {   /* a held key does not repeat the shot */
@@ -420,6 +425,7 @@ void gsgl_pump(void) {
     while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
 }
 static void client_size(int *w, int *h) { RECT cr; GetClientRect(wnd, &cr); *w = cr.right; *h = cr.bottom; }
+void gsgl_client_size(int *w, int *h) { client_size(w, h); }   /* menu.c, MENU_TEST */
 static void swap_now(void) { SwapBuffers(dc); }
 #define GL_PROC(n) wglGetProcAddress(n)
 #elif defined(__ANDROID__)
@@ -503,6 +509,7 @@ void gsgl_set_fullscreen(int on) { (void)on; }
 void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return shown; }
 static void client_size(int *w, int *h) { EGLint a = 0, b = 0; eglQuerySurface(egl_dpy, egl_surf, EGL_WIDTH, &a); eglQuerySurface(egl_dpy, egl_surf, EGL_HEIGHT, &b); *w = a; *h = b; }
+void gsgl_client_size(int *w, int *h) { client_size(w, h); }   /* menu.c, MENU_TEST */
 static void swap_now(void) { if (egl_surf != egl_pbuf) eglSwapBuffers(egl_dpy, egl_surf); }
 static BOOL egl_interval(int i) { return i <= 1 && eglSwapInterval(egl_dpy, i); }   /* EGL here quietly turns 2 into 1 */
 static int has_ext(const char *name) {
@@ -553,6 +560,7 @@ static void set_fullscreen(int on) {
     is_full = on;
 }
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
+void menu_on_mouse(int click, int x, int y, int w, int h);
 void plat_sdl_event(const SDL_Event *e);
 int gsgl_screenshot_key_free(void); void gsgl_request_screenshot(void);   /* F12 screenshots, below */
 #ifndef VK_F12
@@ -574,6 +582,11 @@ void gsgl_pump(void) {
                 break;
             }
             if (vk) menu_on_key((WPARAM)vk, e.key.repeat ? (LPARAM)1 << 30 : 0);   /* Esc opens the in-game menu */
+            break; }
+        case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: {   /* the in-game menu */
+            int down = e.type == SDL_MOUSEBUTTONDOWN, w, h; SDL_GetWindowSize(win, &w, &h);
+            if (down && e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) break;
+            menu_on_mouse(!down ? 0 : e.button.button == SDL_BUTTON_LEFT ? 1 : 2, down ? e.button.x : e.motion.x, down ? e.button.y : e.motion.y, w, h);
             break; }
         case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: plat_sdl_event(&e); break;
         }
@@ -621,6 +634,7 @@ static volatile int vsync_recheck;
 void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return win && shown && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS); }
 static void client_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
+void gsgl_client_size(int *w, int *h) { client_size(w, h); }   /* menu.c, MENU_TEST */
 static void swap_now(void) { SDL_GL_SwapWindow(win); }
 static BOOL sdl_swap_interval(int i) { return SDL_GL_SetSwapInterval(i) == 0; }
 
@@ -2344,27 +2358,28 @@ static void take_screenshot(int cw, int ch) {
     __atomic_fetch_sub(&shot_writers, 1, __ATOMIC_ACQ_REL);
 }
 
-/* the in-game menu over the picture (menu.c draws the bitmap) */
-void menu_size(int *w, int *h); void menu_render(u32 *pix); int menu_version(void);
+/* the in-game menu over the whole window (menu.c draws the picture, at the window's size) */
+void menu_size(int cw, int ch, int *w, int *h); void menu_render(u32 *pix, int w, int h); int menu_version(void);
 static void menu_overlay(int cw, int ch) {
     static GLuint mt; static int mver = -1, mw, mh;
     if (cw <= 0 || ch <= 0) return;
-    if (!mt) { menu_size(&mw, &mh); mt = new_tex(mw, mh, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE); }
-    if (menu_version() != mver) {
-        mver = menu_version();
-        u32 *pix = malloc((size_t)mw * mh * 4);
-        if (!pix) return;
-        menu_render(pix);
-        glBindTexture(GL_TEXTURE_2D, mt);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, mw, mh, GL_RGBA, GL_UNSIGNED_BYTE, pix);
-        free(pix);
+    int w, h; menu_size(cw, ch, &w, &h);
+    if (!mt || w != mw || h != mh) {
+        if (mt) glDeleteTextures(1, &mt);
+        mt = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE); mw = w; mh = h; mver = -1;
     }
-    /* 90% of the window height at most, never wider than 90% of it */
-    float hh = ch * 0.9f, ww = hh * mw / mh;
-    if (ww > cw * 0.9f) { ww = cw * 0.9f; hh = ww * mh / mw; }
-    if (hh > mh * 1.5f) { hh = mh * 1.5f; ww = hh * mw / mh; }
-    float x0 = -ww / cw, x1 = ww / cw, y0 = hh / ch, y1 = -hh / ch;
+    if (menu_version() != mver) {
+        u32 *pix = malloc((size_t)mw * mh * 4);
+        if (!pix && mver < 0) return;   /* nothing to show yet */
+        if (pix) {
+            mver = menu_version();
+            menu_render(pix, mw, mh);
+            glBindTexture(GL_TEXTURE_2D, mt);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, mw, mh, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+            free(pix);
+        }
+    }
     glViewport(0, 0, cw, ch);
     glEnable(GL_BLEND);   /* batches leave their own equation (subtract, dual-source): set all of it */
     glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -2373,7 +2388,7 @@ static void menu_overlay(int cw, int ch) {
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, mt);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glUniform4f(cu_dst, x0, y0, x1, y1);
+    glUniform4f(cu_dst, -1, 1, 1, -1);
     glUniform4f(cu_src, 0, 0, 1, 1);
     glUniform1i(cu_alpha1, 0);
     glBindVertexArray(vao);

@@ -23,6 +23,7 @@ u32 gsgl_vram_gen(u32 b0, u32 b1) { (void)b0; (void)b1; return gen; }
 void gsgl_sync_vram(u32 b0, u32 b1) { (void)b0; (void)b1; }
 void gsgl_present_rect(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) { (void)fbp; (void)fbw; (void)psm; (void)dbx; (void)dby; (void)w; (void)h; n_presents++; }
 void gsgl_pump(void) {}
+void gsgl_client_size(int *w, int *h) { *w = *h = 0; }
 void gsgl_bind_context(void) {}
 void gsgl_unbind_context(void) {}
 int gsgl_vsync_paced(void) { return 0; }

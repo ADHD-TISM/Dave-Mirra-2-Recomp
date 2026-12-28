@@ -106,8 +106,8 @@ come back when you touch the screen. The gamepad vibrates if it can.
 
 The phone's **Back** button, the gamepad's **Guide** button, **Back** and
 **Start** held together on a gamepad, or the touch **menu** button pauses the
-game and opens the menu. It has: Resume, widescreen, picture shape, filter,
-3D resolution, volume, Player 1, Player 2, vibration, and **Exit game**.
+game and opens the menu. Its sections are Game (Resume, Reset settings,
+**Exit game**), Display, Sound, Controls and Help.
 
 **Fullscreen** and **Vsync** are PC settings. They change nothing on a phone.
 

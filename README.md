@@ -165,7 +165,7 @@ surfaces, as on the PS2.
 They are kept in `game\bmx2.ini`, which also has the window size and the key
 bindings, with a comment on each line. Delete it to get the defaults back.
 
-**Monitor:** the game's pause menu (Esc) has a **Monitor** row: Auto, Primary,
+**Monitor:** the game's pause menu (Esc) has a **Monitor** row under Display: Auto, Primary,
 or one of your monitors by its own name (for example `Dell AW3418DW`). The
 window moves there at the next start. In `bmx2.ini` it is `monitor = auto`,
 `primary`, or any part of the name. If that monitor is not connected, the
@@ -265,7 +265,7 @@ Copyright Aladdin Enterprises).
 On Windows the setup step downloads the official SDL3 release (SDL3.dll,
 zlib licence, with its LICENSE.txt in `tools\sdl3`) for gamepads; it is
 not part of this repository.
-The game's pause menu has a **Licences** page with the same list.
+The game's pause menu has the same list under Help, **Version and licences**.
 None of these licences grant rights to Dave Mirra Freestyle BMX 2 or its data,
 which belong to their owners.
 This project is not affiliated with or endorsed by them.

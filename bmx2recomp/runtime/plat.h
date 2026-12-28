@@ -67,6 +67,7 @@ typedef pthread_rwlock_t SRWLOCK;
 #define ReleaseSRWLockExclusive(l) pthread_rwlock_unlock(l)
 #define AcquireSRWLockShared(l) pthread_rwlock_rdlock(l)
 #define ReleaseSRWLockShared(l) pthread_rwlock_unlock(l)
+#define InterlockedExchange(p, v) __atomic_exchange_n((p), (LONG)(v), __ATOMIC_SEQ_CST)
 #define InterlockedIncrement(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
 
 /* fibers: one stack each, switched by plat_fiber_switch (x86-64 SysV, saves the
@@ -127,6 +128,7 @@ int plat_vk_from_scancode(int sc);   /* SDL scancode -> virtual-key code, 0 if n
 #define VK_UP 0x26
 #define VK_RIGHT 0x27
 #define VK_DOWN 0x28
+#define VK_DELETE 0x2E
 #define VK_NUMPAD0 0x60
 #define VK_NUMPAD2 0x62
 #define VK_NUMPAD4 0x64

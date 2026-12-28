@@ -24,6 +24,7 @@ static int vk_scancode(int vk) {
     case VK_UP: return SDL_SCANCODE_UP;
     case VK_RIGHT: return SDL_SCANCODE_RIGHT;
     case VK_DOWN: return SDL_SCANCODE_DOWN;
+    case VK_DELETE: return SDL_SCANCODE_DELETE;
     case VK_LSHIFT: return SDL_SCANCODE_LSHIFT;
     case VK_RSHIFT: return SDL_SCANCODE_RSHIFT;
     case VK_LCONTROL: return SDL_SCANCODE_LCTRL;
