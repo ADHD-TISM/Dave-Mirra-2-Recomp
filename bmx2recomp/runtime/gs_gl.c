@@ -565,9 +565,11 @@ static int egl_start(void) {
 /* ---- window on Linux: SDL2 ------------------------------------------------------- */
 static SDL_Window *win;
 static SDL_GLContext glctx;
-static int is_full, last_full = FULL_ON;
+/* no_exclusive: exclusive fullscreen failed once; Fullscreen means Borderless until the next start */
+static int is_full, last_full = FULL_ON, no_exclusive;
 /* FULL_ON: SDL's exclusive fullscreen at the desktop's own mode; FULL_BORDERLESS: SDL's desktop fullscreen */
 static void set_fullscreen(int on) {
+    if (on == FULL_ON && no_exclusive) on = FULL_BORDERLESS;
     if (on < FULL_OFF || on >= FULL_N || on == is_full) return;
     SDL_DisplayMode desk;   /* without the desktop's mode SDL changes the monitor's mode to the window's size */
     if (on == FULL_ON) {
@@ -575,7 +577,7 @@ static void set_fullscreen(int on) {
         if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(win), &desk) || SDL_SetWindowDisplayMode(win, &desk) ||
             SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN)) {   /* then Borderless, shown and saved as that */
             LOG("gs: no exclusive fullscreen (%s): borderless instead\n", SDL_GetError());
-            on = FULL_BORDERLESS;
+            on = FULL_BORDERLESS; no_exclusive = 1;
             if (on == is_full) { SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0"); return; }
         }
     }
@@ -593,8 +595,12 @@ int gsgl_screenshot_key_free(void); void gsgl_request_screenshot(void);   /* F12
 #ifndef VK_F12
 #define VK_F12 0x7B   /* plat_sdl.c maps F1..F12 from scancodes */
 #endif
+static int had_focus;           /* the window had the keyboard focus at the end of the last pump */
+static Uint32 moves_from;       /* SDL_GetTicks, 0 = none: mouse moves before this come from the window moving, not the player */
 void gsgl_pump(void) {
     SDL_Event e;
+    /* a click in the pump where the focus comes or goes brings the window forward and chooses nothing */
+    int focused = had_focus;
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
         case SDL_QUIT: LOG("gs: window closed\n"); menu_save_pending(); exit(0);   /* settings changed in an open menu are kept */
@@ -613,11 +619,19 @@ void gsgl_pump(void) {
         case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: {   /* the in-game menu */
             int down = e.type == SDL_MOUSEBUTTONDOWN, w, h; SDL_GetWindowSize(win, &w, &h);
             if (down && e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) break;
+            if (down && !focused) break;
+            if (!down && moves_from) { if ((Sint32)(SDL_GetTicks() - moves_from) < 0) break; moves_from = 0; }
             menu_on_mouse(!down ? 0 : e.button.button == SDL_BUTTON_LEFT ? 1 : 2, down ? e.button.x : e.motion.x, down ? e.button.y : e.motion.y, w, h);
             break; }
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) focused = 0;
+            /* the window moved or changed size (a mode switch): the cursor seems to move under a still mouse */
+            if (e.window.event == SDL_WINDOWEVENT_MOVED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) moves_from = (SDL_GetTicks() + 200) | 1;
+            break;
         case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: plat_sdl_event(&e); break;
         }
     }
+    had_focus = win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
 }
 /* Which monitor the window opens on: bmx2.ini monitor (auto, primary, or part of a monitor's name as SDL
  * reports it), chosen by config.c monitor_choose; SDL's display 0 is the primary one. One monitor:

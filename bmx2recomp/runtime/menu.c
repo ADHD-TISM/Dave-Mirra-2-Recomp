@@ -38,6 +38,7 @@ int g_turbo_cli;                   /* --turbo (scripted runs): no menu; frame_li
 volatile int g_menu_open;          /* spu2.c: no underrun counting while paused */
 volatile int g_menu_visible;       /* gs_gl.c: draw the overlay */
 static volatile int open_request;
+static volatile int open_by_esc;   /* the open request came from Escape alone (perhaps Steam's key for Start) */
 
 /* ---- items ---------------------------------------------------------------------- */
 /* in tab order: a tab is the rows from its first one to the next tab's */
@@ -488,7 +489,10 @@ static void change(int i, int dir) {
 #ifdef __ANDROID__   /* there the row changes nothing, so nothing is saved */
     case IT_FULL: return;
 #else
-    case IT_FULL: gsgl_set_fullscreen((gsgl_is_fullscreen() + dir + FULL_N) % FULL_N); break;
+    case IT_FULL: {   /* a mode this PC cannot do (SDL without exclusive fullscreen) is stepped over */
+        int was = gsgl_is_fullscreen();
+        for (int k = 1; k < FULL_N && gsgl_is_fullscreen() == was; k++) gsgl_set_fullscreen((was + k * dir + k * FULL_N) % FULL_N);
+        break; }
 #endif
     case IT_VSYNC: __atomic_store_n(&g_cfg.vsync, !g_cfg.vsync, __ATOMIC_RELEASE); gsgl_recheck_vsync(); break;
     case IT_SCALE: {   /* 1x .. 8x, then Match window (position 9) */
@@ -922,18 +926,49 @@ static int arrow_fresh[4];   /* this menu saw a fresh press of that arrow: only 
 /* from the window procedure: 1 = the menu took the key */
 /* Android: the phone's Back button (the app's UI thread) opens the menu, or backs out of it */
 static volatile int back_request;
-void menu_android_back(void) { if (g_menu_open) back_request = 1; else { by_keyboard = 0; open_request = 1; } }
+void menu_android_back(void) { if (g_menu_open) back_request = 1; else { by_keyboard = 0; open_request = 1; open_by_esc = 0; } }
 
 /* F1 opens and closes the menu as Esc does, unless bmx2.ini makes it a PS2 button key */
 static int f1_free(void) {
     for (int k = 0; k < CFG_NKEYS; k++) if (g_cfg.keys[k][0] == VK_F1 || g_cfg.keys[k][1] == VK_F1) return 0;
     return 1;
 }
+/* Steam's desktop layout (Steam Deck, Desktop Mode) also sends a key for some pad buttons: Escape for Start and B,
+   Enter for A, the arrows for the d-pad. The game reads the pad itself, so such a key while that button is held, or
+   within PAD_ECHO_MS of its press, is the same press again and is left out. A key that comes first, in the same
+   pass as the press or the one before, is left out after the keys' one-pass wait (run_menu, kept). pad_seen and
+   pad_edge_at: from pad_menu_buttons */
+#define PAD_ECHO_MS 150
+#define A_PADLIKE (1 << 26)   /* on a queued key action (never a mouse one): a key Steam sends for a pad button */
+static int pad_seen, pad_edge_set; static DWORD pad_edge_at[16];
+static int kept[16], nkept;   /* the key queue of the last pass, waiting for this pass's pad read */
+static void note_pad(int b) {
+    int now = b & ~pad_seen & 0xffff; DWORD t = GetTickCount();
+    for (int k = 0; k < 16; k++) if (now >> k & 1) pad_edge_at[k] = t;
+    pad_edge_set |= now; pad_seen = b;
+}
+static int key_pad_bits(WPARAM vk) {   /* the pad buttons Steam's desktop layout sends this key for */
+    return vk == VK_ESCAPE ? 0x0010 | 0x2000 : vk == VK_RETURN ? 0x1000 : vk == VK_UP ? 0x0001 : vk == VK_DOWN ? 0x0002 :
+           vk == VK_LEFT ? 0x0004 : vk == VK_RIGHT ? 0x0008 : 0;   /* XB_START | XB_B, XB_A, the d-pad (below) */
+}
+static int pad_echo_bits(int bits) {   /* one of these buttons is held, or was pressed within PAD_ECHO_MS */
+    if (!bits) return 0;
+    if (pad_seen & bits) return 1;
+    DWORD t = GetTickCount();
+    for (int k = 0; k < 16; k++) if (bits >> k & pad_edge_set >> k & 1 && t - pad_edge_at[k] < PAD_ECHO_MS) return 1;
+    return 0;
+}
+static int pad_echo(WPARAM vk) { return pad_echo_bits(key_pad_bits(vk)); }
+static int act_pad_bits(int a) {   /* key_pad_bits for a queued key action */
+    return a == A_BACK ? key_pad_bits(VK_ESCAPE) : a == A_OK ? key_pad_bits(VK_RETURN) : a == A_UP ? key_pad_bits(VK_UP) :
+           a == A_DOWN ? key_pad_bits(VK_DOWN) : a == A_LEFT ? key_pad_bits(VK_LEFT) : a == A_RIGHT ? key_pad_bits(VK_RIGHT) : 0;
+}
 int menu_on_key(WPARAM vk, LPARAM l) {
     int repeat = (l >> 30) & 1;           /* auto-repeat of a held key */
     int f1 = vk == VK_F1 && f1_free();
+    if (pad_echo(vk)) return 1;
     if (!g_menu_open) {
-        if (vk == VK_ESCAPE || f1) { if (!repeat) { open_request = 1; by_keyboard = 1; } return 1; }
+        if (vk == VK_ESCAPE || f1) { if (!repeat) { open_by_esc = vk == VK_ESCAPE && (!open_request || open_by_esc); open_request = 1; by_keyboard = 1; } return 1; }
         return 0;
     }
     if (repeat && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == VK_BACK || vk == VK_DELETE || vk == 'Q' || vk == 'E' || f1)) return 1;   /* arrows repeat */
@@ -945,7 +980,7 @@ int menu_on_key(WPARAM vk, LPARAM l) {
             vk == VK_RETURN || vk == VK_SPACE ? A_OK : vk == VK_ESCAPE || vk == VK_BACK ? A_BACK :
             vk == VK_DELETE ? A_CLEAR : vk == 'Q' ? A_PREV : vk == 'E' ? A_NEXT : f1 ? A_CLOSE : A_NONE;
     if (a != A_NONE) by_keyboard = 1;
-    if (a != A_NONE && nkeys < 16) keyq[nkeys++] = a;
+    if (a != A_NONE && nkeys < 16) keyq[nkeys++] = a | (key_pad_bits(vk) ? A_PADLIKE : 0);
     return 1;
 }
 
@@ -996,6 +1031,7 @@ static DWORD repeat_at;
 static int rep_armed;   /* a direction was pressed (an edge): only then does holding repeat */
 static int pad_actions(int *out, int max) {
     int b = pad_menu_buttons(), n = 0, now = b & ~pad_prev;
+    note_pad(b);
     { void pad_shot_held(int held); pad_shot_held((b & PAD_SHOT_BIT) != 0); }   /* Share/Capture while paused (pad.c) */
     DWORD t = GetTickCount();
     int dirs = b & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT);
@@ -1095,7 +1131,7 @@ static void run_menu(void) {
     { POINT q; if (GetCursorPos(&q)) mouse_pos = (DWORD)MAKELONG(q.x, q.y); }   /* where it lies chooses nothing until it moves */
 #endif
     memset(arrow_fresh, 0, sizeof arrow_fresh); rep_armed = 0;
-    nkeys = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
+    nkeys = nkept = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
     logs_state = 0; copylog_state = 0;            /* a Log folder / Copy log result shows in the menu it was asked in */
     if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
@@ -1116,12 +1152,20 @@ static void run_menu(void) {
         gsgl_pump();
         /* a motor stop a pad refused is sent again once a second (pad_vsync does not run while paused) */
         if (GetTickCount() - stop_at >= 1000) { stop_at = GetTickCount(); pad_rumble_stop(); reap_log_opener(); }
-        int act[24], n = 0;
-        for (int k = 0; k < nkeys && n < 24; k++) act[n++] = keyq[k];
+        int act[40], n = 0, pact[16], np = pad_actions(pact, 16);   /* the pad first: its read decides on the keys */
+        unsigned from[40];   /* the pass each action was polled in (for the two-press confirmations) */
+        /* the keys and mouse wait one pass, in order, so the pad is read after them: a key Steam may send for a pad
+           button is then left out when that button is held or was just pressed */
+        for (int k = 0; k < nkept; k++) {
+            int a = kept[k];
+            if (!(a & A_MOUSE) && a & A_PADLIKE) { a &= ~A_PADLIKE; if (pad_echo_bits(act_pad_bits(a))) continue; }
+            from[n] = pass - 1; act[n++] = a;
+        }
+        for (int k = 0; k < np; k++) { from[n] = pass; act[n++] = pact[k]; }
+        for (nkept = 0; nkept < nkeys; nkept++) kept[nkept] = keyq[nkept];
         nkeys = 0;
-        n += pad_actions(act + n, 24 - n);
-        if (back_request && n < 24) { back_request = 0; act[n++] = A_BACK; }
-        if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 24) act[n++] = t; }
+        if (back_request && n < 40) { back_request = 0; from[n] = pass; act[n++] = A_BACK; }
+        if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 40) { from[n] = pass; act[n++] = t; } }
         /* Select+Start closes even when another action in the same poll would come first */
         for (int k = 0; k < n; k++) if (act[k] == A_CLOSE) { page_top = -1; done = 1; }
         for (int k = 0; k < n && !done; k++) {
@@ -1157,8 +1201,8 @@ static void run_menu(void) {
             case A_OK:
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_EXIT) {
-                    if (exit_armed && pass > armed_pass) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); log_opener_wait(); exit(0); }
-                    if (!exit_armed) { exit_armed = 1; armed_pass = pass; }
+                    if (exit_armed && from[k] > armed_pass) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); log_opener_wait(); exit(0); }
+                    if (!exit_armed) { exit_armed = 1; armed_pass = from[k]; }
                 } else if (sel == IT_LOGS) {
 #ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
                     logs_state = open_log_folder();
@@ -1167,8 +1211,8 @@ static void run_menu(void) {
                 } else if (sel == IT_ABOUT) {
                     page_top = 0; n = 0;   /* a second click must not hit a page not drawn yet */
                 } else if (sel == IT_RESET) {   /* two presses, as Exit game; saved at once, so the row tells */
-                    if (reset_state == 1 && pass > armed_pass) { reset_defaults(); reset_state = menu_save_pending() ? 2 : 3; }
-                    else if (reset_state == 0) { reset_state = 1; armed_pass = pass; }
+                    if (reset_state == 1 && from[k] > armed_pass) { reset_defaults(); reset_state = menu_save_pending() ? 2 : 3; }
+                    else if (reset_state == 0) { reset_state = 1; armed_pass = from[k]; }
                 } else if (sel == IT_COPYLOG) {
 #ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
                     copylog_state = copy_log();
@@ -1225,21 +1269,25 @@ static int test_next(void) {
 }
 
 /* pad.c: a player's gamepad was disconnected: open the menu at this vblank (EE thread, as pad.c) */
-void menu_request_open(void) { open_request = 1; }
+void menu_request_open(void) { open_request = 1; open_by_esc = 0; }
 
 /* every vblank, on the EE thread (kernel.c) */
 void menu_vsync(void) {
     if (ntest < 0) test_load();
-    if (ntest > 0 && g_frame == test_at) open_request = 1;
+    if (ntest > 0 && g_frame == test_at) { open_request = 1; open_by_esc = 0; }
     if (g_turbo_cli || !gsgl_window_shown()) return;
     reap_log_opener();   /* Linux: an xdg-open that ended after Resume (no-op otherwise; no getenv) */
     int b = pad_menu_buttons();
+    note_pad(b);
     static int combo_prev;
     int combo = (b & PAD_MENU_CHORD) != 0;
-    if (combo && !combo_prev) { open_request = 1; by_keyboard = 0; }
+    if (combo && !combo_prev) { open_request = 1; open_by_esc = 0; by_keyboard = 0; }
     combo_prev = combo;
     if (!open_request) return;
-    open_request = 0;
+    /* Escape that came before this read of the pad, with Start or B held: Steam's key for the pad button, so Start
+       alone does not open the menu (Select+Start does) */
+    if (open_by_esc && pad_echo(VK_ESCAPE)) { open_request = open_by_esc = 0; return; }
+    open_request = 0; open_by_esc = 0;
     run_menu();
     combo_prev = (pad_menu_buttons() & PAD_MENU_CHORD) != 0;
 }
