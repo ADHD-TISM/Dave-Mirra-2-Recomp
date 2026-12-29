@@ -171,24 +171,33 @@ static HWND wnd;
 static HDC dc;
 static HGLRC glrc;
 
-/* borderless fullscreen on the window's monitor (F11 or Alt+Enter toggles) */
-static RECT saved_rect; static int is_full;
+/* FULL_* on the window's monitor (F11 or Alt+Enter: a window, and back to the last of the other two).
+   Borderless is one row taller than the monitor; that row (the client's bottom one) gets no picture */
+static RECT saved_rect; static int is_full, last_full = FULL_ON;
+static int extra_row;   /* 1 while the window may be borderless's height: set before growing, cleared after shrinking */
 static void set_fullscreen(HWND h, int on) {
-    if (on == is_full) return;
+    if (on < FULL_OFF || on >= FULL_N || on == is_full) return;
+    if (on == FULL_BORDERLESS) __atomic_store_n(&extra_row, 1, __ATOMIC_RELEASE);
     if (on) {
-        GetWindowRect(h, &saved_rect);
+        if (!is_full) GetWindowRect(h, &saved_rect);
         MONITORINFO mi = { sizeof mi };
         GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
         SetWindowLongA(h, GWL_STYLE, WS_POPUP | WS_VISIBLE);
         SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
+                     mi.rcMonitor.bottom - mi.rcMonitor.top + (on == FULL_BORDERLESS), SWP_FRAMECHANGED);
     } else {
         SetWindowLongA(h, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         SetWindowPos(h, NULL, saved_rect.left, saved_rect.top, saved_rect.right - saved_rect.left,
                      saved_rect.bottom - saved_rect.top, SWP_FRAMECHANGED | SWP_NOZORDER);
     }
-    is_full = on;
+    if (on != FULL_BORDERLESS) __atomic_store_n(&extra_row, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&is_full, on, __ATOMIC_RELEASE); if (on) last_full = on;
+    LOG("gs: window mode: %s\n", ((const char *[]){ "windowed", "fullscreen", "borderless" })[on]);
 }
+static void toggle_fullscreen(HWND h) { set_fullscreen(h, is_full ? FULL_OFF : last_full); }
+/* the client rows that show the picture (any thread): all but borderless's extra row; y0 = the first of them from
+   the bottom (OpenGL). During a switch a window of the old height may lose its bottom row for a frame, never more */
+static void picture_rows(int ch, int *y0, int *n) { int ex = __atomic_load_n(&extra_row, __ATOMIC_ACQUIRE) && ch > 1; *y0 = ex; *n = ch - ex; }
 
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 
@@ -233,19 +242,20 @@ int gsgl_screenshot_key_free(void); void gsgl_request_screenshot(void);   /* F12
 void menu_on_mouse(int click, int x, int y, int w, int h);
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) {   /* the in-game menu */
-        RECT r; if (GetClientRect(h, &r)) menu_on_mouse(m == WM_LBUTTONDOWN ? 1 : m == WM_RBUTTONDOWN ? 2 : 0, (short)LOWORD(l), (short)HIWORD(l), r.right, r.bottom);
+        RECT r; int y0, ph;
+        if (GetClientRect(h, &r)) { picture_rows(r.bottom, &y0, &ph); menu_on_mouse(m == WM_LBUTTONDOWN ? 1 : m == WM_RBUTTONDOWN ? 2 : 0, (short)LOWORD(l), (short)HIWORD(l), r.right, ph); }
     }
     switch (m) {
     case WM_MOUSEACTIVATE: { extern volatile int g_menu_visible; if (g_menu_visible && LOWORD(l) == HTCLIENT) return MA_ACTIVATEANDEAT; break; }   /* the click that brings the window back chooses nothing */
     case WM_KEYDOWN:
-        if (w == VK_F11) { set_fullscreen(h, !is_full); return 0; }
+        if (w == VK_F11) { toggle_fullscreen(h); return 0; }
         if (w == VK_F12 && gsgl_screenshot_key_free()) {   /* a held key does not repeat the shot */
             if (!(l & (1 << 30))) gsgl_request_screenshot();
             return 0;
         }
         if (menu_on_key(w, l)) return 0;   /* Esc opens the in-game menu; while open it takes the keys */
         break;
-    case WM_SYSKEYDOWN: if (w == VK_RETURN && (l & (1 << 29))) { set_fullscreen(h, !is_full); return 0; } break;
+    case WM_SYSKEYDOWN: if (w == VK_RETURN && (l & (1 << 29))) { toggle_fullscreen(h); return 0; } break;
     /* Alt and F10 can be pad buttons (bmx2.ini keys): no system-menu mode, no mnemonic beeps; Alt+F4 still closes */
     case WM_SYSCOMMAND: if ((w & 0xfff0) == SC_KEYMENU) return 0; break;
     case WM_SYSCHAR: return 0;
@@ -299,7 +309,8 @@ static DWORD WINAPI present_watch(LPVOID p) {
                 logged = s;
                 SYSTEMTIME st; GetLocalTime(&st);
                 HWND w = *(HWND volatile *)&wnd;
-                const char *mode = !w ? "no window" : IsIconic(w) ? "minimized" : is_full ? "fullscreen" : "windowed";
+                int fm = __atomic_load_n(&is_full, __ATOMIC_ACQUIRE);
+                const char *mode = !w ? "no window" : IsIconic(w) ? "minimized" : fm == FULL_BORDERLESS ? "borderless" : fm ? "fullscreen" : "windowed";
                 MONITORINFOEXA mi; mi.cbSize = sizeof mi; mi.szDevice[0] = 0;
                 if (w) GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi);
                 LASTINPUTINFO li = { sizeof li, 0 };
@@ -425,7 +436,7 @@ void gsgl_pump(void) {
     while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
 }
 static void client_size(int *w, int *h) { RECT cr; GetClientRect(wnd, &cr); *w = cr.right; *h = cr.bottom; }
-void gsgl_client_size(int *w, int *h) { client_size(w, h); }   /* menu.c, MENU_TEST */
+void gsgl_client_size(int *w, int *h) { int y0; client_size(w, h); picture_rows(*h, &y0, h); }   /* menu.c, MENU_TEST: the picture's rows */
 static void swap_now(void) { SwapBuffers(dc); }
 #define GL_PROC(n) wglGetProcAddress(n)
 #elif defined(__ANDROID__)
@@ -509,6 +520,7 @@ void gsgl_set_fullscreen(int on) { (void)on; }
 void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return shown; }
 static void client_size(int *w, int *h) { EGLint a = 0, b = 0; eglQuerySurface(egl_dpy, egl_surf, EGL_WIDTH, &a); eglQuerySurface(egl_dpy, egl_surf, EGL_HEIGHT, &b); *w = a; *h = b; }
+static void picture_rows(int ch, int *y0, int *n) { *y0 = 0; *n = ch; }   /* the whole surface */
 void gsgl_client_size(int *w, int *h) { client_size(w, h); }   /* menu.c, MENU_TEST */
 static void swap_now(void) { if (egl_surf != egl_pbuf) eglSwapBuffers(egl_dpy, egl_surf); }
 static BOOL egl_interval(int i) { return i <= 1 && eglSwapInterval(egl_dpy, i); }   /* EGL here quietly turns 2 into 1 */
@@ -553,11 +565,26 @@ static int egl_start(void) {
 /* ---- window on Linux: SDL2 ------------------------------------------------------- */
 static SDL_Window *win;
 static SDL_GLContext glctx;
-static int is_full;
+static int is_full, last_full = FULL_ON;
+/* FULL_ON: SDL's exclusive fullscreen at the desktop's own mode; FULL_BORDERLESS: SDL's desktop fullscreen */
 static void set_fullscreen(int on) {
-    if (on == is_full) return;
-    SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);   /* borderless on the window's monitor */
-    is_full = on;
+    if (on < FULL_OFF || on >= FULL_N || on == is_full) return;
+    SDL_DisplayMode desk;   /* without the desktop's mode SDL changes the monitor's mode to the window's size */
+    if (on == FULL_ON) {
+        SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "1");
+        if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(win), &desk) || SDL_SetWindowDisplayMode(win, &desk) ||
+            SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN)) {   /* then Borderless, shown and saved as that */
+            LOG("gs: no exclusive fullscreen (%s): borderless instead\n", SDL_GetError());
+            on = FULL_BORDERLESS;
+            if (on == is_full) { SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0"); return; }
+        }
+    }
+    if (on != FULL_ON) {
+        SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+        if (SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)) { LOG("gs: could not change the window mode: %s\n", SDL_GetError()); return; }
+    }
+    is_full = on; if (on) last_full = on;
+    LOG("gs: window mode: %s\n", ((const char *[]){ "windowed", "fullscreen", "borderless" })[on]);
 }
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 void menu_on_mouse(int click, int x, int y, int w, int h);
@@ -574,7 +601,7 @@ void gsgl_pump(void) {
         case SDL_KEYDOWN: {
             int vk = plat_vk_from_scancode(e.key.keysym.scancode);
             if (vk == VK_F11 || (vk == VK_RETURN && (e.key.keysym.mod & KMOD_ALT))) {   /* F11 or Alt+Enter */
-                if (!e.key.repeat) set_fullscreen(!is_full);
+                if (!e.key.repeat) set_fullscreen(is_full ? FULL_OFF : last_full);
                 break;
             }
             if (vk == VK_F12 && gsgl_screenshot_key_free()) {   /* screenshot; a held key does not repeat it */
@@ -634,6 +661,7 @@ static volatile int vsync_recheck;
 void gsgl_recheck_vsync(void) { __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE); }   /* menu thread: taken by an exchange at the present */
 int gsgl_has_focus(void) { return win && shown && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS); }
 static void client_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
+static void picture_rows(int ch, int *y0, int *n) { *y0 = 0; *n = ch; }   /* the whole window */
 void gsgl_client_size(int *w, int *h) { client_size(w, h); }   /* menu.c, MENU_TEST */
 static void swap_now(void) { SDL_GL_SwapWindow(win); }
 static BOOL sdl_swap_interval(int i) { return SDL_GL_SetSwapInterval(i) == 0; }
@@ -2337,7 +2365,7 @@ static void shot_wait_at_exit(void) {
 /* graphics thread, before the menu overlay and the swap. glReadPixels waits for the frame and copies it
    (a hitch of that one frame: a screenshot is a rare, deliberate act); one writer at a time keeps the
    memory to one picture and its PNG (about 220 MB at 7680x4320) */
-static void take_screenshot(int cw, int ch) {
+static void take_screenshot(int py, int cw, int ch) {   /* the picture's rows: ch of them, py above the bottom */
     static int hooked;
     if (!hooked) { hooked = 1; atexit(shot_wait_at_exit); }
     if (__atomic_fetch_add(&shot_writers, 1, __ATOMIC_ACQ_REL) >= 1) {
@@ -2349,7 +2377,7 @@ static void take_screenshot(int cw, int ch) {
     u32 *pix = malloc((size_t)cw * ch * 4);
     if (j && pix) {
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
-        glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+        glReadPixels(0, py, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix);
         j->pix = pix; j->w = cw; j->h = ch;
         if (start_shot_thread(j)) return;
     }
@@ -2361,7 +2389,7 @@ static void take_screenshot(int cw, int ch) {
 /* the in-game menu over the whole window (menu.c draws the picture, at the window's size) */
 void menu_size(int cw, int ch, int *w, int *h); void menu_render(u32 *pix, int w, int h); int menu_version(void);
 extern volatile int g_menu_tex_max;   /* menu.c: GL_MAX_TEXTURE_SIZE for menu_size, set here */
-static void menu_overlay(int cw, int ch) {
+static void menu_overlay(int py, int cw, int ch) {   /* over the picture's rows: ch of them, py above the bottom */
     static GLuint mt; static int mver = -1, mw, mh;
     if (cw <= 0 || ch <= 0) return;
     if (!g_menu_tex_max) {   /* a very wide window on a GPU with a small limit: menu_size makes a smaller picture, stretched */
@@ -2390,7 +2418,7 @@ static void menu_overlay(int cw, int ch) {
             else if (mver < 0) return;                    /* nothing good to show yet */
         }
     }
-    glViewport(0, 0, cw, ch);
+    glViewport(0, py, cw, ch);
     glEnable(GL_BLEND);   /* batches leave their own equation (subtract, dual-source): set all of it */
     glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);   /* window alpha stays opaque */
@@ -2458,9 +2486,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         }
     }
     if (!shown) return;
-    int cw, ch; client_size(&cw, &ch);
+    int cw, wh; client_size(&cw, &wh);
+    int py, ch; picture_rows(wh, &py, &ch);   /* from here on ch: the picture's rows, py rows above the bottom */
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, cw, ch);
+    glViewport(0, 0, cw, wh);
     glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
     glColorMask(1, 1, 1, 1);
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
@@ -2478,7 +2507,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             else if (match_same < 30) match_same++;
             else match_want = scale_cap((vh + (int)h - 1) / (int)h);   /* applied after this present's swap */
         }
-        glViewport((cw - vw) / 2, (ch - vh) / 2, vw, vh);
+        glViewport((cw - vw) / 2, py + (ch - vh) / 2, vw, vh);
         glUseProgram(cprog);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, src);
@@ -2515,14 +2544,14 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     if (__atomic_load_n(&shot_request, __ATOMIC_ACQUIRE)) {   /* F12: the picture as shown, before the menu overlay */
         int presses = __atomic_exchange_n(&shot_request, 0, __ATOMIC_ACQ_REL);
         if (presses > 1) LOG("screenshot: %d more presses before this frame skipped\n", presses - 1);
-        if (presses > 0 && cw > 0 && ch > 0) take_screenshot(cw, ch);
+        if (presses > 0 && cw > 0 && ch > 0) take_screenshot(py, cw, ch);
     }
-    { extern volatile int g_menu_visible; if (g_menu_visible) menu_overlay(cw, ch); }   /* in-game menu (menu.c) */
+    { extern volatile int g_menu_visible; if (g_menu_visible) menu_overlay(py, cw, ch); }   /* in-game menu (menu.c) */
     {   /* GS_SHOT_WINDOW=1: with GS_SHOT, also save the presented window (debugging the present filter) */
         static int ww = -1; if (ww < 0) ww = getenv("GS_SHOT_WINDOW") != 0;
         if (ww && shot && cw > 0 && ch > 0) {
             u32 *pix = malloc((size_t)cw * ch * 4), *flip = malloc((size_t)cw * ch * 4);
-            glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+            glReadPixels(0, py, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix);
             for (int y = 0; y < ch; y++) memcpy(flip + (size_t)y * cw, pix + (size_t)(ch - 1 - y) * cw, (size_t)cw * 4);
             shot_frame += 2; write_shot(flip, (u32)cw, (u32)ch); shot_frame -= 2;
             free(pix); free(flip);
@@ -2758,7 +2787,7 @@ int gsgl_init(int show_window, int scale) {
     win = SDL_CreateWindow(title, x, y, ww, wh,
                            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (shown ? SDL_WINDOW_SHOWN : SDL_WINDOW_HIDDEN));
     if (!win) { LOG("gs: SDL window: %s\n", SDL_GetError()); return 0; }
-    if (shown && g_cfg.fullscreen) set_fullscreen(1);
+    if (shown && g_cfg.fullscreen) set_fullscreen(g_cfg.fullscreen);
     glctx = SDL_GL_CreateContext(win);
     if (!glctx) { LOG("gs: no OpenGL 3.3 core context (%s)\n", SDL_GetError()); return 0; }
     SDL_GL_MakeCurrent(win, glctx);
@@ -2811,7 +2840,7 @@ int gsgl_init(int show_window, int scale) {
     wnd = CreateWindowA("bmx2recomp", title, WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
-    if (shown && g_cfg.fullscreen) set_fullscreen(wnd, 1);
+    if (shown && g_cfg.fullscreen) set_fullscreen(wnd, g_cfg.fullscreen);
     PIXELFORMATDESCRIPTOR pfd = { sizeof pfd, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 32 };
     dc = GetDC(wnd);
     int pf = ChoosePixelFormat(dc, &pfd);

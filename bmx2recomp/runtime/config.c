@@ -133,7 +133,7 @@ static void set(const char *k, char *v, int line) {
         int w, h;
         if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) { g_cfg.window_w = w; g_cfg.window_h = h; }
     }
-    else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = as_bool(v);
+    else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = !strcmp(v, "2") || !_stricmp(v, "borderless") ? FULL_BORDERLESS : as_bool(v) ? FULL_ON : FULL_OFF;
     else if (!_stricmp(k, "aspect")) g_cfg.stretch = !_stricmp(v, "stretch");
     else if (!_stricmp(k, "log_level")) {   /* normal | verbose (main.c turns on the card, pad and frame logs) */
         if (!_stricmp(v, "verbose")) g_cfg.log_verbose = 1;

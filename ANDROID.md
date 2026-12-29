@@ -109,7 +109,7 @@ The phone's **Back** button, the gamepad's **Guide** button, **Back** and
 game and opens the menu. Its sections are Game (Resume, Reset settings,
 **Exit game**), Display, Sound, Controls and Help.
 
-**Fullscreen** and **Vsync** are PC settings. They change nothing on a phone.
+**Window mode** and **Vsync** are PC settings. They change nothing on a phone.
 
 Going to the home screen pauses the game. Come back to the app to go on.
 

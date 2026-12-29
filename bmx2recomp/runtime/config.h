@@ -11,12 +11,16 @@ enum { CFG_UP, CFG_DOWN, CFG_LEFT, CFG_RIGHT, CFG_START, CFG_SELECT, CFG_CROSS, 
 enum { FILTER_NEAREST, FILTER_SMOOTH, FILTER_BILINEAR, FILTER_SHARP, FILTER_N };
 /* bmx2.ini skip_intro = after_first (the default) | always (or 1) | never (or 0) */
 enum { SKIP_INTRO_NEVER, SKIP_INTRO_ALWAYS, SKIP_INTRO_AFTER_FIRST };
+/* bmx2.ini fullscreen = 0 (a window) | 1 (fullscreen) | 2 (borderless), in the menu's order. On Windows borderless
+   is one row taller than the monitor, so a driver does not take it for exclusive fullscreen; with SDL it is
+   SDL's desktop fullscreen and Fullscreen is the real exclusive mode */
+enum { FULL_OFF, FULL_ON, FULL_BORDERLESS, FULL_N };
 
 typedef struct {
     int scale;              /* internal resolution 1..8 (0 = leave the command line's) */
     int scale_match;        /* scale = match: the internal resolution follows the picture's size on screen */
     int window_w, window_h; /* client size; 0 = default */
-    int fullscreen;         /* borderless on the chosen monitor */
+    int fullscreen;         /* FULL_*: how the window covers its monitor at the start */
     int skip_intro;         /* SKIP_INTRO_*: when to press Start for the player during the boot movies */
     int intro_seen;         /* bmx2.ini intro_seen = 1: the boot movies played once (after_first then skips them) */
     int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */

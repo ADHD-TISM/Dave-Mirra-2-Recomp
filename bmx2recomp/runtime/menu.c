@@ -52,14 +52,14 @@ static const char *const tab_name[TAB_N] = { "Game", "Display", "Sound", "Contro
 static int tab_of(int i) { int t = 0; while (i >= tab_first[t + 1]) t++; return t; }
 static const char *const label[IT_N] = {
     "Resume", "Reset settings", "Exit game",
-    "Fullscreen", "3D resolution", "Filter", "Vsync", "Widescreen", "Picture shape", "Monitor",
+    "Window mode", "3D resolution", "Filter", "Vsync", "Widescreen", "Picture shape", "Monitor",
     "Volume",
     "Player 1", "Player 2", "Vibration", "Stick deadzone",
     "Open log folder", "Copy log", "Version and licences",
 };
 static const char *const help[IT_N] = {
     [IT_RESUME] = "Go back to the game.",
-    [IT_RESET] = "Returns the settings in this menu to their defaults, except Fullscreen. Your key bindings stay as they are.",
+    [IT_RESET] = "Returns the settings in this menu to their defaults, except Window mode. Your key bindings stay as they are.",
     [IT_EXIT] = "Closes the game. Progress since your last save is lost.",
 #ifdef __ANDROID__
     [IT_FULL] = "A PC setting. It changes nothing on a phone.",
@@ -67,7 +67,7 @@ static const char *const help[IT_N] = {
     [IT_LOGS] = "Only in the PC versions.",
     [IT_COPYLOG] = "Only in the PC versions.",
 #else
-    [IT_FULL] = "The game fills the whole screen. F11 or Alt+Enter also switches.",
+    [IT_FULL] = "Borderless looks like Fullscreen; try it if Alt+Tab makes the game stop for a moment. F11 or Alt+Enter also switches.",
     [IT_MONITOR] = "The screen the game opens on. The window moves there at the next start.",
     [IT_LOGS] = "Opens the game's folder. bmx2.log is the log of this run.",
     [IT_COPYLOG] = "Copies the log of this run, 1 MB at most, to paste into a problem report.",
@@ -247,7 +247,7 @@ static int hover = -1;   /* the section sign under the mouse, not chosen yet */
 static int by_keyboard;      /* the last action came from the keyboard or mouse: the bottom line names keys, not pad buttons */
 static int sel = IT_RESUME, exit_armed, dirty[IT_N];
 static int settable(int i) { return ini_key[i] != 0; }
-static int is_switch(int i) { return i == IT_FULL || i == IT_VSYNC || i == IT_RUMBLE; }
+static int is_switch(int i) { return i == IT_VSYNC || i == IT_RUMBLE; }
 static int reset_state;   /* Reset settings row: 0 idle, 1 armed (press again), 2 done and saved, 3 done, save failed */
 int menu_save_pending(void);
 /* setting i back to its default (the launcher's) */
@@ -275,11 +275,11 @@ static void set_default(int i) {
     }
     dirty[i] = 1;
 }
-/* Reset settings: every setting in this menu except Fullscreen (switching the window while paused would
+/* Reset settings: every setting in this menu except Window mode (switching the window while paused would
    surprise; F11 changes it) */
 static void reset_defaults(void) {
     for (int i = 0; i < IT_N; i++) if (i != IT_FULL) set_default(i);
-    LOG("menu: settings reset to their defaults (fullscreen kept)\n");
+    LOG("menu: settings reset to their defaults (window mode kept)\n");
 }
 static const char *const filter_label[FILTER_N] = {   /* in FILTER_* order (config.h) */
     [FILTER_NEAREST] = "Sharp pixels", [FILTER_SMOOTH] = "Smooth", [FILTER_BILINEAR] = "Bilinear", [FILTER_SHARP] = "Sharp bilinear" };
@@ -289,7 +289,7 @@ static const char *const filter_ini[FILTER_N] = {
 /* where setting i stands among its *n choices (volume: percent of 100); -1 = none of them, *n = 0 for an action */
 static int choice(int i, int *n) {
     switch (i) {
-    case IT_FULL: *n = 2; return gsgl_is_fullscreen();
+    case IT_FULL: *n = FULL_N; return gsgl_is_fullscreen();
     case IT_SCALE: { int s = gsgl_scale_setting(); *n = gsgl_scale_max() + 1; return !s || s >= *n ? *n - 1 - (s != 0) : s - 1; }
     case IT_FILTER: *n = FILTER_N; return g_cfg.filter;
     case IT_VSYNC: *n = 2; return g_cfg.vsync;
@@ -314,7 +314,8 @@ static void value_text(int i, char *out, size_t n) {
                            g_cfg.widescreen != ws_active() ? ", next race" : ""); break;
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "Stretch to window" : "Keep shape"); break;
     case IT_FILTER: snprintf(out, n, "%s", filter_label[g_cfg.filter]); break;
-    case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
+    case IT_FULL: { int f = gsgl_is_fullscreen();
+                    snprintf(out, n, "%s", f == FULL_BORDERLESS ? "Borderless" : f ? "Fullscreen" : "Windowed"); break; }
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
     case IT_SCALE: { int s = gsgl_scale_setting();
                      if (!s) snprintf(out, n, "Match window (now %dx)", gsgl_scale());
@@ -487,7 +488,7 @@ static void change(int i, int dir) {
 #ifdef __ANDROID__   /* there the row changes nothing, so nothing is saved */
     case IT_FULL: return;
 #else
-    case IT_FULL: gsgl_set_fullscreen(!gsgl_is_fullscreen()); break;
+    case IT_FULL: gsgl_set_fullscreen((gsgl_is_fullscreen() + dir + FULL_N) % FULL_N); break;
 #endif
     case IT_VSYNC: __atomic_store_n(&g_cfg.vsync, !g_cfg.vsync, __ATOMIC_RELEASE); gsgl_recheck_vsync(); break;
     case IT_SCALE: {   /* 1x .. 8x, then Match window (position 9) */

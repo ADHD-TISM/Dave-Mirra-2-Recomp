@@ -25,7 +25,7 @@ from your disc, and the Android app imports it. See [ANDROID.md](ANDROID.md).
 - Music, sound effects and movie sound.
 - Keyboard and Xbox-style gamepads. PlayStation pads (DualShock 4,
   DualSense) should work but are untested; please report (see Controls).
-- Higher internal resolution (2x to 8x, or matched to the window), windowed or borderless fullscreen.
+- Higher internal resolution (2x to 8x, or matched to the window); window mode Windowed, Fullscreen or Borderless.
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
 (destination alpha test, dithering, some blend factors) are left out or
@@ -129,8 +129,10 @@ Xbox-style pads work.
 **Player 1** is the first gamepad and the keyboard
 (**Gamepad 1**), or the keyboard alone (**Keyboard**). **Player 2**, for
 Multiplayer, is the next gamepad: the second one, or the first one when
-Player 1 is on **Keyboard**. **F11** or **Alt+Enter** toggles
-fullscreen. In RecompLauncher's Big Picture mode the game starts fullscreen.
+Player 1 is on **Keyboard**. **F11** or **Alt+Enter** switches
+between a window and the last of Fullscreen or Borderless (the menu's
+Window mode row has all three). In RecompLauncher's Big Picture mode the game
+starts fullscreen, or borderless when that is chosen.
 **F12** saves a screenshot of the window, at its full size and without the
 pause menu, in the `screenshots` folder next to the game (in RecompLauncher:
 `game\screenshots`). F12 does nothing if you bound it to a PS2 button. On a

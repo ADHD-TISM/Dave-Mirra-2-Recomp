@@ -340,7 +340,7 @@ int main(int argc, char **argv) {
     {   /* RecompLauncher's Big Picture mode (a controller on the couch): start fullscreen; F11 still toggles.
          * Only RecompLauncher sets this variable; read once at start-up. */
         const char *mode = getenv("RECOMPLAUNCHER_MODE");
-        if (mode && !strcmp(mode, "bigpicture")) g_cfg.fullscreen = 1;
+        if (mode && !strcmp(mode, "bigpicture") && !g_cfg.fullscreen) g_cfg.fullscreen = FULL_ON;   /* Borderless stays */
     }
     {   /* log level: verbose adds the memory-card calls, pad changes and the frame-timing lines over their
          * thresholds (slow frames, pace and present gaps) a bug report needs; --log-frames (2) also logs every
