@@ -14,7 +14,8 @@
   ],
   "start": {
     "program": ["Dave Mirra Freestyle BMX 2.exe", "Dave Mirra Freestyle BMX 2"],
-    "args": ["--root", "{data}", "--disc={input:game}", "run"]
+    "args": ["--root", "{data}", "--disc={input:game}", "run"],
+    "opens": "game"
   },
   "prepare": {
     "program": ["Dave Mirra Freestyle BMX 2.exe", "Dave Mirra Freestyle BMX 2"],
