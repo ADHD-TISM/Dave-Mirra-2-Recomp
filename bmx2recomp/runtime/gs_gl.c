@@ -2360,24 +2360,34 @@ static void take_screenshot(int cw, int ch) {
 
 /* the in-game menu over the whole window (menu.c draws the picture, at the window's size) */
 void menu_size(int cw, int ch, int *w, int *h); void menu_render(u32 *pix, int w, int h); int menu_version(void);
+extern volatile int g_menu_tex_max;   /* menu.c: GL_MAX_TEXTURE_SIZE for menu_size, set here */
 static void menu_overlay(int cw, int ch) {
     static GLuint mt; static int mver = -1, mw, mh;
     if (cw <= 0 || ch <= 0) return;
+    if (!g_menu_tex_max) {   /* a very wide window on a GPU with a small limit: menu_size makes a smaller picture, stretched */
+        GLint m = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &m);
+        __atomic_store_n(&g_menu_tex_max, m > 0 ? m : 4096, __ATOMIC_RELEASE);
+    }
     int w, h; menu_size(cw, ch, &w, &h);
     if (!mt || w != mw || h != mh) {
         if (mt) glDeleteTextures(1, &mt);
-        mt = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE); mw = w; mh = h; mver = -1;
+        mt = new_tex_try(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, 0); mver = -1;
+        if (!mt) { mw = mh = 0; static int said; if (!said++) LOG("menu: the GPU could not make the menu picture (%dx%d)\n", w, h); return; }
+        mw = w; mh = h;
     }
     if (menu_version() != mver) {
         u32 *pix = malloc((size_t)mw * mh * 4);
         if (!pix && mver < 0) return;   /* nothing to show yet */
         if (pix) {
-            mver = menu_version();
+            int v = menu_version();
             menu_render(pix, mw, mh);
+            for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}   /* earlier errors are not this one's */
             glBindTexture(GL_TEXTURE_2D, mt);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, mw, mh, GL_RGBA, GL_UNSIGNED_BYTE, pix);
             free(pix);
+            if (glGetError() == GL_NO_ERROR) mver = v;   /* else uploaded again next present */
+            else if (mver < 0) return;                    /* nothing good to show yet */
         }
     }
     glViewport(0, 0, cw, ch);

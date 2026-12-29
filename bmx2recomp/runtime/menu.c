@@ -256,7 +256,11 @@ static void set_default(int i) {
     case IT_WIDE: g_cfg.widescreen = 0; break;
     case IT_ASPECT: g_cfg.stretch = 0; break;
     case IT_FILTER: __atomic_store_n(&g_cfg.filter, FILTER_SMOOTH, __ATOMIC_RELEASE); break;   /* the presenting thread reads it */
+#ifdef __ANDROID__   /* there the row changes nothing, so nothing is saved */
+    case IT_FULL: return;
+#else
     case IT_FULL: if (gsgl_is_fullscreen()) gsgl_set_fullscreen(0); break;
+#endif
     case IT_VSYNC: if (!g_cfg.vsync) { __atomic_store_n(&g_cfg.vsync, 1, __ATOMIC_RELEASE); gsgl_recheck_vsync(); } break;   /* the presenting thread reads it */
     case IT_SCALE: if (gsgl_scale_setting() != 2) gsgl_request_scale(2); break;
 #ifndef __ANDROID__   /* there the row changes nothing */
@@ -480,7 +484,11 @@ static void change(int i, int dir) {
     case IT_WIDE: g_cfg.widescreen = !g_cfg.widescreen; break;
     case IT_ASPECT: g_cfg.stretch = !g_cfg.stretch; break;
     case IT_FILTER: __atomic_store_n(&g_cfg.filter, (g_cfg.filter + dir + FILTER_N) % FILTER_N, __ATOMIC_RELEASE); break;
+#ifdef __ANDROID__   /* there the row changes nothing, so nothing is saved */
+    case IT_FULL: return;
+#else
     case IT_FULL: gsgl_set_fullscreen(!gsgl_is_fullscreen()); break;
+#endif
     case IT_VSYNC: __atomic_store_n(&g_cfg.vsync, !g_cfg.vsync, __ATOMIC_RELEASE); gsgl_recheck_vsync(); break;
     case IT_SCALE: {   /* 1x .. 8x, then Match window (position 9) */
         int top = gsgl_scale_max() + 1;      /* Match window comes after the GPU's highest scale */
@@ -526,11 +534,15 @@ int menu_version(void) { return (int)version; }
 
 /* the picture for a window of cw x ch: its own size, or that shape at 1440 lines (8192 columns) at most: a larger one
    is scaled up */
+volatile int g_menu_tex_max;   /* GL_MAX_TEXTURE_SIZE (gs_gl.c), 0 until the first menu picture: 8192 is used then */
 void menu_size(int cw, int ch, int *w, int *h) {
     if (cw < 1) cw = 1;
     if (ch < 1) ch = 1;
+    /* gs_gl.c sets the GPU's texture limit; the mouse (queue_mouse) and the picture use this same size */
+    int lim = __atomic_load_n(&g_menu_tex_max, __ATOMIC_ACQUIRE); if (lim < 64 || lim > 8192) lim = 8192;
     double k = ch > 1440 ? 1440.0 / ch : 1.0;
-    if (cw * k > 8192) k = 8192.0 / cw;
+    if (cw * k > lim) k = (double)lim / cw;
+    if (ch * k > lim) k = (double)lim / ch;
     *w = (int)(cw * k + 0.5); *h = (int)(ch * k + 0.5);
     if (*w < 1) *w = 1;
     if (*h < 1) *h = 1;
@@ -857,7 +869,7 @@ static void draw_main(const snap_t *sn, float cw) {
     x = hint(x, kb ? "Enter" : "X", NULL, "Select");
     x = hint(x, kb ? "Esc" : "O", NULL, s == IT_RESUME ? "Resume" : "Back");
     if (settable(s)) x = hint(x, kb ? "Del" : "^", NULL, "Default");
-    if (!settable(s) || s == tab_first[t]) hint(x, settable(s) ? "Up" : "Left", NULL, "Sections");
+    if (s == IT_RESUME) hint(x, "Left", NULL, "Sections");
 }
 
 /* the Version and licences page: from line page_top on, in two columns where they fit; scrolls when not all lines do */
@@ -1044,7 +1056,7 @@ static int mouse_act(int a) {
     if (!(a & A_MOUSE)) { if (a != A_NONE) hover = -1; return a; }
     int click = a & A_CLICK, back = a & A_RCLICK, x = (a & 16383) - 4096, y = (a >> 14 & 16383) - 4096;
     hover = -1;
-    LONG less = less_at; int lx = less & 0xffff, lrow = less >> 16, on_less = x >= lx - 10 && x < lx + 22;
+    LONG less = __atomic_load_n(&less_at, __ATOMIC_ACQUIRE); int lx = less & 0xffff, lrow = less >> 16, on_less = x >= lx - 10 && x < lx + 22;
     if (page_top >= 0) return click ? A_BACK : A_NONE;   /* the licences */
     if (y < TOP) return A_NONE;
     if (x >= 0 && x < RAIL) {
@@ -1058,7 +1070,7 @@ static int mouse_act(int a) {
     if (x < RAIL + GAP || x >= right || (y - TOP) % ROW >= ROW_H || i >= tab_first[t + 1]) return A_NONE;
     int was = i == sel && !on_rail;   /* only then its arrows are drawn */
     if (!was) { on_rail = 0; go(i); }   /* not on every move: it would take back "Press again" */
-    if (back) return settable(i) ? A_LEFT : A_NONE;   /* Left on another row would go to the section signs */
+    if (back) return settable(i) ? A_LEFT : A_NONE;   /* Left on Resume would go to the section signs */
     if (!click) return A_NONE;
     if (i == IT_VOLUME && x >= right - 18 - BAR_X - 6 && x < right - 18 - BAR_X + BAR_W + 6) {   /* on the bar: that volume, in tens */
         int v = ((x - (right - 18 - BAR_X)) * 10 + BAR_W / 2) / BAR_W * 10; v = v < 0 ? 0 : v > 100 ? 100 : v;
@@ -1109,10 +1121,12 @@ static void run_menu(void) {
         n += pad_actions(act + n, 24 - n);
         if (back_request && n < 24) { back_request = 0; act[n++] = A_BACK; }
         if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 24) act[n++] = t; }
+        /* Select+Start closes even when another action in the same poll would come first */
+        for (int k = 0; k < n; k++) if (act[k] == A_CLOSE) { page_top = -1; done = 1; }
         for (int k = 0; k < n && !done; k++) {
             int a = mouse_act(act[k]);
             if (page_top >= 0) {   /* the licences: Up/Down scroll, OK / Back / Left return to the rows */
-                int last = (int)page_last; if (page_top > last) page_top = last;
+                int last = (int)__atomic_load_n(&page_last, __ATOMIC_ACQUIRE); if (page_top > last) page_top = last;
                 if (a == A_UP && page_top > 0) page_top--;
                 else if (a == A_DOWN && page_top < last) page_top++;
                 else if (a == A_OK || a == A_BACK || a == A_LEFT) page_top = -1;
@@ -1126,8 +1140,8 @@ static void run_menu(void) {
                 else if (a == A_BACK || a == A_CLOSE) done = 1;
                 continue;
             }
-            /* Left changes a setting's value, so from there the way over is Up from the top row */
-            if ((a == A_LEFT && !settable(sel)) || (a == A_UP && sel == tab_first[tab_of(sel)])) { to_rail(1); n = 0; break; }
+            /* only Back leaves the rows; on Resume Back closes the menu, so there Left goes to the section signs */
+            if (a == A_LEFT && sel == IT_RESUME) { to_rail(1); n = 0; break; }
             switch (a) {
             case A_UP: move(-1); break;
             case A_DOWN: move(1); break;

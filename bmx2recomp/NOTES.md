@@ -1772,8 +1772,8 @@ unchanged. Where the older section below differs, this one is right.
 - Shapes are drawn in menu.c. Letters: each line goes white on black into a small
   bitmap (ink(): GDI, or font_text in font_posix.c), which is blended as coverage.
   Line breaks and "..." are our own (para, text), so Linux looks the same.
-- Arrows alone reach all: Left on a row without a value, or Up on the top row,
-  goes to the signs (on_rail). Esc or Circle goes back one level: rows, signs, game (at
+- Up and Down go round inside a section; only Back leaves the rows. Left on Resume
+  goes to the signs (on_rail) too. Esc or Circle goes back one level: rows, signs, game (at
   once from Resume); Back+Start or F1 closes the menu from anywhere. Q/E or L1/R1 change the section, Delete or
   Triangle sets the row's default.
 - Mouse: menu_on_mouse (window procedure, SDL pump) queues it like a key;
