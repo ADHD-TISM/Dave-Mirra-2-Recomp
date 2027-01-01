@@ -8,8 +8,8 @@ set -e
 cd "$(dirname "$0")/.."
 : "${G:?set G to the folder that holds gen/, gen_iop/ and gen_vu/}"
 export G
-O=build/pcnull; mkdir -p $O
-{ ls "$G"/gen/*.c "$G"/gen_iop/*.c; ls runtime/*.c | grep -vE 'gs_gl|stubs'; echo android/gs_null.c; } | tr '\n' '\0' |
+O=build/pcnull; mkdir -p $O; rm -f $O/dxpresent.c.o   # not part of this build (a stale one breaks the link)
+{ ls "$G"/gen/*.c "$G"/gen_iop/*.c; ls runtime/*.c | grep -vE 'gs_gl|stubs|dxpresent'; echo android/gs_null.c; } | tr '\n' '\0' |
   xargs -0 -P16 -I{} sh -c 'clang -O2 -fno-strict-aliasing -fwrapv -w -Iruntime -I"$G/gen" -I"$G/gen_vu" -c "$1" -o "build/pcnull/$(basename "$1").o" || exit 255' sh {}
 RLA=third_party/rl_achievements
 clang -O2 -w -c third_party/libchdr_all.c -o $O/chd.o

@@ -246,6 +246,11 @@ static void ff_poll(void) {
 }
 
 int g_pace_restart;   /* menu.c: the game was paused; the next frame is not timed */
+/* with vsync a slow frame does not make later frames catch up: catching up filled the frame queues on a 60 Hz
+   screen, which then never drained (gsthread.c gst_present). Half a frame of catch-up was worse (1000-1562 of 8940
+   frames over 17 ms, Dell 2026-12-30). Risk (Codex): repeated short slow frames lose time, so sound could run dry;
+   measured 0-3 underruns per ride. PACE_CATCHUP=1 (read once): catch up as before */
+static int pace_nocatch(void) { static int v = -1; if (v < 0) v = getenv("PACE_CATCHUP") == 0; return v; }
 static void pace(void) {
     static LARGE_INTEGER done; static int have;
     int restarted = 0;   /* after a pause: the time since the last frame is not a pace gap either */
@@ -281,7 +286,7 @@ static void pace(void) {
         if (ms > 1) { slept = ms - 1; Sleep(ms - 1); }
         do { QueryPerformanceCounter(&now); } while ((double)(now.QuadPart - perf_last.QuadPart) < target);
         perf_last.QuadPart += (LONGLONG)target;
-    } else if (el < 4 * target) {
+    } else if (el < 4 * target && !(vs && pace_nocatch())) {
         perf_last.QuadPart += (LONGLONG)target;     /* a slow frame: keep the schedule, later frames catch up */
     } else perf_last = now;                         /* far behind (load, debugger): start again from now */
     static LARGE_INTEGER prev_done;

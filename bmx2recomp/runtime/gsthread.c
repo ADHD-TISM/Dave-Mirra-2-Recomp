@@ -68,9 +68,23 @@ static inline void st(volatile u64 *p, u64 v) { __atomic_store_n(p, v, __ATOMIC_
 static void ring_wake(ring_t *r) {
     if (__atomic_load_n(&r->consumer_sleeping, __ATOMIC_ACQUIRE)) SetEvent(r->ev_work);
 }
+#ifdef _WIN32
+volatile int gsgl_in_ring_wait;   /* defined here, not in gs_gl.c: the null GS build (android/build_pc.sh) has no gs_gl.c */
+#endif
 /* the producer waits for the consumer (room, frames, drain): 1 ms timeout, so a missed wake costs 1 ms at most */
 static void ring_wait_space(ring_t *r) {
     ring_wake(r);
+#ifdef _WIN32
+    /* r1's producer is the EE thread, which owns the game window. DXGI on the GS stage (ResizeBuffers, Present)
+       can send that window a message and wait for it: take sent messages only (no input, no posted messages:
+       nothing re-enters the queue), or the two threads wait for each other. */
+    if (r == &r1) {   /* gsgl_in_ring_wait: gs_gl.c's wndproc puts move/size off till the normal pump */
+        MSG m;
+        gsgl_in_ring_wait = 1;
+        PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        gsgl_in_ring_wait = 0;
+    }
+#endif
     __atomic_store_n(&r->producer_waiting, 1, __ATOMIC_SEQ_CST);
     WaitForSingleObject(r->ev_space, 1);   /* a wake missed between the caller's check and here costs 1 ms */
     __atomic_store_n(&r->producer_waiting, 0, __ATOMIC_RELEASE);
@@ -152,13 +166,18 @@ void gst_vif1_reg(u32 off, u32 val) { put(C_VIF1_REG, off, val, 0, 0); }
 int gst_busy(void) { return g_gs_mt && (ld(&r1.tail) != r1.head || (split && ld(&r2.tail) != ld(&r2.head))); }
 
 void gst_present(const u64 *priv) {
-    /* at most 2 frames in flight: the picture may lag, the game may not run away.
+    /* at most 1-2 frames in flight: the picture may lag, the game may not run away.
        GS_FRAMES_AHEAD=<n> (debug, read once): another limit */
-    static int ahead = -1;
+    int ahead;
+    /* PC with vsync: 1. With 2, a 60 Hz screen kept both queues full while riding: 50 ms from game to screen and
+       ~600 of 8940 frames over 17 ms; with 1 (and no catch-up in kernel.c pace) 33 ms and 36-70 (Dell, 2026-12-30) */
+    static int env = -1;
+    if (env < 0) { const char *e = getenv("GS_FRAMES_AHEAD"); env = e && atoi(e) > 0 ? atoi(e) : 0; }
 #ifdef __ANDROID__
-    if (ahead < 0) { const char *e = getenv("GS_FRAMES_AHEAD"); ahead = e && atoi(e) > 0 ? atoi(e) : 2; }
+    ahead = env ? env : 2;
 #else
-    ahead = 2;
+    extern int gsgl_vsync_paced(void);
+    ahead = env ? env : gsgl_vsync_paced() ? 1 : 2;
 #endif
     while (ld(&presents_done) + (u64)ahead < presents_queued) { n_waits_frames++; ee_wait(); }
     presents_queued++;

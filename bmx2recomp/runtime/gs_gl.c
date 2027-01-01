@@ -19,6 +19,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include "dxpresent.h"
 #elif defined(__ANDROID__)
 /* Android: OpenGL ES 3.2, EGL on the app's surface; the shaders are the desktop ones with compile()'s prefix */
 #include "plat.h"
@@ -48,6 +49,9 @@
 static inline u64 __rdtsc(void) { u64 t; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t)); return t; }   /* the timing logs' clock */
 #endif
 #include <math.h>
+#ifndef _WIN32
+#define dxp_on() 0   /* the DXGI present (dxpresent.c) is Windows only */
+#endif
 
 #ifndef APIENTRY
 #define APIENTRY
@@ -170,31 +174,50 @@ static void choose_vsync(void);
 static HWND wnd;
 static HDC dc;
 static HGLRC glrc;
+static int (WINAPI *get_interval_fn)(void);
+static HWND helper;                 /* hidden window the context starts on while DXGI presents (gsgl_init); EE thread */
+static volatile LONG helper_drop;   /* OpenGL left the helper: gsgl_pump (its thread) destroys it */
+static volatile LONG gl_dead;       /* no way left to show the picture: gsgl_pump ends the game (code 5) */
+static int no_ctx;                  /* graphics thread: not even the helper's context could be made current again */
+static int force_gl;                /* gsgl_init's second try: SwapBuffers on a new game window */
+extern volatile int gsgl_in_ring_wait;   /* gsthread.c: the EE thread takes sent messages while it waits for the GS stage */
+static void wgl_or_dead(void);
 
 /* FULL_* on the window's monitor (F11 or Alt+Enter: a window, and back to the last of the other two).
-   Borderless is one row taller than the monitor; that row (the client's bottom one) gets no picture */
-static RECT saved_rect; static int is_full, last_full = FULL_ON;
+   With SwapBuffers Borderless is one row taller than the monitor (a driver may take a window of exactly the
+   monitor's size for exclusive fullscreen); that row (the client's bottom one) gets no picture. The DXGI present
+   (dxpresent.c) needs no extra row: its exact-size window gets independent flip */
+static RECT saved_rect; static int is_full, last_full = FULL_ON, reapply;
 static int extra_row;   /* 1 while the window may be borderless's height: set before growing, cleared after shrinking */
+static int row_now;     /* the window has the row now (EE thread) */
 static void set_fullscreen(HWND h, int on) {
-    if (on < FULL_OFF || on >= FULL_N || on == is_full) return;
-    if (on == FULL_BORDERLESS) __atomic_store_n(&extra_row, 1, __ATOMIC_RELEASE);
+    if (on < FULL_OFF || on >= FULL_N || (on == is_full && !reapply)) return;
+    int row = on == FULL_BORDERLESS && !dxp_on();
+    if (row) __atomic_store_n(&extra_row, 1, __ATOMIC_RELEASE);
     if (on) {
         if (!is_full) GetWindowRect(h, &saved_rect);
         MONITORINFO mi = { sizeof mi };
         GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
         SetWindowLongA(h, GWL_STYLE, WS_POPUP | WS_VISIBLE);
         SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top + (on == FULL_BORDERLESS), SWP_FRAMECHANGED);
+                     mi.rcMonitor.bottom - mi.rcMonitor.top + row, SWP_FRAMECHANGED);
     } else {
         SetWindowLongA(h, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         SetWindowPos(h, NULL, saved_rect.left, saved_rect.top, saved_rect.right - saved_rect.left,
                      saved_rect.bottom - saved_rect.top, SWP_FRAMECHANGED | SWP_NOZORDER);
     }
-    if (on != FULL_BORDERLESS) __atomic_store_n(&extra_row, 0, __ATOMIC_RELEASE);
+    if (!row) __atomic_store_n(&extra_row, 0, __ATOMIC_RELEASE);
+    row_now = row;
     __atomic_store_n(&is_full, on, __ATOMIC_RELEASE); if (on) last_full = on;
     LOG("gs: window mode: %s\n", ((const char *[]){ "windowed", "fullscreen", "borderless" })[on]);
 }
 static void toggle_fullscreen(HWND h) { set_fullscreen(h, is_full ? FULL_OFF : last_full); }
+/* DXGI turned off while Borderless (exact size, no row): give it the SwapBuffers row back. EE thread only */
+static volatile LONG refit;   /* set by the graphics thread (wgl_or_dead); gsgl_pump calls refit_borderless */
+static void refit_borderless(HWND h) {
+    if (is_full != FULL_BORDERLESS || row_now || dxp_on()) return;
+    reapply = 1; set_fullscreen(h, FULL_BORDERLESS); reapply = 0;   /* same mode again, now with the row */
+}
 /* the client rows that show the picture (any thread): all but borderless's extra row; y0 = the first of them from
    the bottom (OpenGL). During a switch a window of the old height may lose its bottom row for a frame, never more */
 static void picture_rows(int ch, int *y0, int *n) { int ex = __atomic_load_n(&extra_row, __ATOMIC_ACQUIRE) && ch > 1; *y0 = ex; *n = ch - ex; }
@@ -257,7 +280,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_SYSKEYDOWN: if (w == VK_RETURN && (l & (1 << 29))) { toggle_fullscreen(h); return 0; } break;
     /* Alt and F10 can be pad buttons (bmx2.ini keys): no system-menu mode, no mnemonic beeps; Alt+F4 still closes */
-    case WM_SYSCOMMAND: if ((w & 0xfff0) == SC_KEYMENU) return 0; break;
+    case WM_SYSCOMMAND:
+        if ((w & 0xfff0) == SC_KEYMENU) return 0;
+        if (gl_dead) return 0;   /* the game is ending (gsgl_pump) */
+        if (gsgl_in_ring_wait) {   /* move and size run a modal loop: never inside a wait for the GS stage, later instead */
+            if (!PostMessageA(h, m, w, l)) LOG("gs: window command 0x%04x dropped (error %lu)\n", (unsigned)(w & 0xFFF0), GetLastError());
+            return 0;
+        }
+        break;
     case WM_SYSCHAR: return 0;
     case WM_CLOSE: {
         extern volatile LONG g_crashing;   /* crash.c: a crash report is under way; it ends the game itself */
@@ -433,7 +463,16 @@ int gsgl_has_focus(void) { return wnd && shown && GetForegroundWindow() == wnd; 
 
 void gsgl_pump(void) {
     MSG m;
+    if (gl_dead) {   /* no picture can be shown any more: end as a closed window, with exit code 5 */
+        extern volatile LONG g_crashing;
+        if (!g_crashing) { LOG("gs: the game ends: no way left to show the picture\n"); menu_save_pending(); exit(5); }
+    }
     while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+    if (InterlockedExchange(&refit, 0)) refit_borderless(wnd);
+    if (helper && InterlockedExchange(&helper_drop, 0)) {
+        if (DestroyWindow(helper)) helper = NULL;
+        else LOG("gs: the hidden start-up window stays (error %lu)\n", GetLastError());
+    }
 }
 static void client_size(int *w, int *h) { RECT cr; GetClientRect(wnd, &cr); *w = cr.right; *h = cr.bottom; }
 void gsgl_client_size(int *w, int *h) { int y0; client_size(w, h); picture_rows(*h, &y0, h); }   /* menu.c, MENU_TEST: the picture's rows */
@@ -485,7 +524,7 @@ static void surf_service(void) {   /* the context's thread */
         EGLSurface s = eglCreateWindowSurface(egl_dpy, egl_cfg, w, NULL);
         if (s && eglMakeCurrent(egl_dpy, s, s, egl_ctx)) egl_surf = s;
         else { LOG("gs: cannot draw on the new surface (EGL error %x)\n", eglGetError()); if (s) eglDestroySurface(egl_dpy, s); eglMakeCurrent(egl_dpy, egl_pbuf, egl_pbuf, egl_ctx); }
-        vsync_interval = -1; __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE);   /* the swap interval belongs to the surface */
+        __atomic_store_n(&vsync_interval, -1, __ATOMIC_RELEASE); __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE);   /* the swap interval belongs to the surface */
     }
     LOG("gs: %s at frame %llu\n", egl_surf != egl_pbuf ? "drawing on the new surface" : "no surface: drawing off screen", (unsigned long long)g_frame);
     pthread_mutex_lock(&surf_lock);
@@ -2554,7 +2593,18 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     if (!shown) return;
     int cw, wh; client_size(&cw, &wh);
     int py, ch; picture_rows(wh, &py, &ch);   /* from here on ch: the picture's rows, py rows above the bottom */
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    GLuint win = 0;   /* the window picture: DXGI's FBO (FreeSync) or the default one */
+#ifdef _WIN32
+    if (gl_dead) return;   /* the game is ending (gsgl_pump) */
+    if (dxp_on() && cw > 0 && wh > 0 && !IsIconic(wnd)) {   /* minimised: drawn to the hidden helper, not presented */
+        win = dxp_begin(cw, wh);
+        if (!dxp_on()) { wgl_or_dead(); if (gl_dead) return; }   /* DXGI failed: SwapBuffers on the game window */
+    }
+    int no_win = dxp_on() && !win;   /* drawing to the 1x1 helper: no screenshot now (F12 stays pending) */
+#else
+    const int no_win = 0;
+#endif
+    glBindFramebuffer(GL_FRAMEBUFFER, win);
     glViewport(0, 0, cw, wh);
     glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
     glColorMask(1, 1, 1, 1);
@@ -2607,7 +2657,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     if (!match_seen) match_lvh = match_lh = match_same = match_want = 0;   /* match off, or no picture: start over */
-    if (__atomic_load_n(&shot_request, __ATOMIC_ACQUIRE)) {   /* F12: the picture as shown, before the menu overlay */
+    if (!no_win && __atomic_load_n(&shot_request, __ATOMIC_ACQUIRE)) {   /* F12: the picture as shown, before the menu overlay */
         int presses = __atomic_exchange_n(&shot_request, 0, __ATOMIC_ACQ_REL);
         if (presses > 1) LOG("screenshot: %d more presses before this frame skipped\n", presses - 1);
         if (presses > 0 && cw > 0 && ch > 0) take_screenshot(py, cw, ch);
@@ -2615,7 +2665,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     { extern volatile int g_menu_visible; if (g_menu_visible) menu_overlay(py, cw, ch); }   /* in-game menu (menu.c) */
     {   /* GS_SHOT_WINDOW=1: with GS_SHOT, also save the presented window (debugging the present filter) */
         static int ww = -1; if (ww < 0) ww = getenv("GS_SHOT_WINDOW") != 0;
-        if (ww && shot && cw > 0 && ch > 0) {
+        if (ww && shot && !no_win && cw > 0 && ch > 0) {
             u32 *pix = malloc((size_t)cw * ch * 4), *flip = malloc((size_t)cw * ch * 4);
             glReadPixels(0, py, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix);
             for (int y = 0; y < ch; y++) memcpy(flip + (size_t)y * cw, pix + (size_t)(ch - 1 - y) * cw, (size_t)cw * 4);
@@ -2634,8 +2684,15 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     if (ftimes) ftimes_before_swap((u64)t0.QuadPart);
 #ifdef _WIN32
     LONGLONG pw_t0 = present_watch_begin();
-#endif
+    int swapped = 1;   /* 0: no picture reached the screen (minimised, occluded) */
+    if (dxp_on()) {
+        swapped = dxp_present(vsync_interval);
+        if (!dxp_on()) wgl_or_dead();   /* the DXGI present failed and turned off: SwapBuffers from the next frame */
+    } else swap_now();
+#else
+    int swapped = 1;
     swap_now();
+#endif
     QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
 #ifdef _WIN32
     present_watch_end(pw_t0);
@@ -2648,7 +2705,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     {   /* time between presents as the screen gets them: a gap over 20 ms is a frame shown twice */
         static LARGE_INTEGER last; static int have;
         extern volatile int g_menu_open;
-        int menu = g_menu_open;                   /* once: it may close meanwhile */
+        int menu = g_menu_open || !swapped;       /* once: it may close meanwhile; no picture presented counts as menu */
         if (menu) have = -1;             /* the in-game menu's presents are not frames, nor the gap after it */
         else if (have > 0 && g_frame > 60) {
             double gap = (double)(t1.QuadPart - last.QuadPart) * 1000.0 / fq.QuadPart;
@@ -2733,7 +2790,8 @@ static void choose_vsync(void) {
        frames to the display rate */
     int no_vsync = env_off || !__atomic_load_n(&g_cfg.vsync, __ATOMIC_ACQUIRE) || ff_now;   /* g_cfg.vsync: the in-game menu may change it */
     int want = 0, hz = shown ? display_hz() : 0, other = 0;
-    if (shown && !g_turbo && !no_vsync && swap_interval_fn &&
+    int dx = dxp_on();   /* DXGI: the interval goes to each Present (dxpresent.c), 0 to 4 */
+    if (shown && !g_turbo && !no_vsync && (dx || swap_interval_fn) &&
         (!(other = display_on_other_chip()) || g_cfg.vsync_two_chip))
     {
         for (int k = 1; k <= 8; k++) if (hz >= 59 * k && hz <= 61 * k) { want = k; break; }
@@ -2744,27 +2802,36 @@ static void choose_vsync(void) {
            (a 50 Hz TV) waiting would slow the game: timer pacing
            as before. */
         if (!want && hz > 61) want = 1;
+        /* DXGI: one refresh, the timer paces 60.00 Hz. With variable refresh (FreeSync) an interval of 4 at
+           240 Hz made every 30 fps movie picture's frame take ~20 ms (Samsung LC49G95T, 2026-12-30). */
+        if (dx && want > 1) want = 1;
     }
     /* a driver may refuse an interval (2 at 120 Hz): use the interval it took, 1 or else 0
        (timer pacing), and do not ask for the refused one again */
     static int last_other, last_hz, refused_want = -1, refused_got;
-    if (want && want == refused_want) want = refused_got;
-    if (want != vsync_interval && !swap_interval_fn(want)) {
-        int got = want > 1 && swap_interval_fn(1) ? 1 : 0;
-        if (!got) swap_interval_fn(0);
+    if (!dx && !swap_interval_fn) want = vsync_interval;   /* no setter: the drawable keeps what apply_interval read back */
+    if (want && want == refused_want && !dx) want = refused_got;
+    if (want != vsync_interval && !dx && (!swap_interval_fn || !swap_interval_fn(want))) {   /* none: after DXGI, apply_interval kept the drawable's */
+        int got = want > 1 && swap_interval_fn && swap_interval_fn(1) ? 1 : 0;
+        if (!got && swap_interval_fn && !swap_interval_fn(0)) {
+#ifdef _WIN32
+            got = get_interval_fn ? get_interval_fn() : 0;   /* 0 refused too: the drawable keeps its interval */
+            if (got < 0 || got > 8) got = 0;
+#endif
+        }
         LOG("gs: the driver refused swap interval %d: using %d\n", want, got);
         refused_want = want; refused_got = got; want = got;
     }
     int locked = want && hz >= 59 * want && hz <= 61 * want;
     if (want != vsync_interval || other != last_other || (want && hz != last_hz)) {
-        vsync_interval = want; last_other = other; last_hz = hz;
+        __atomic_store_n(&vsync_interval, want, __ATOMIC_RELEASE); last_other = other; last_hz = hz;
         LOG("gs: %s (display %d Hz%s)\n", !want ? "vsync off, timer pacing" : locked ? "frames paced by vsync"
             : "vsync on, each frame held to the next refresh", hz,
             !other ? "" : g_cfg.vsync_two_chip ? ", driven by another graphics chip; vsync_two_chip = 1"
                                                : ", driven by another graphics chip");
     }
 }
-int gsgl_vsync_paced(void) { return vsync_interval > 0; }   /* kernel.c: pace 60.00 Hz, and the frame stats leave out swap waits */
+int gsgl_vsync_paced(void) { return __atomic_load_n(&vsync_interval, __ATOMIC_ACQUIRE) > 0; }   /* kernel.c: pace 60.00 Hz, and the frame stats leave out swap waits */
 /* the graphics thread (gsthread.c) takes the context over from the EE thread */
 #ifdef _WIN32
 void gsgl_unbind_context(void) { wglMakeCurrent(NULL, NULL); }
@@ -2810,6 +2877,56 @@ void gsgl_stats(void) {
 }
 
 /* ---- start-up ------------------------------------------------------------------- */
+#ifdef _WIN32
+static int set_pixel_format(HDC d) {
+    PIXELFORMATDESCRIPTOR pfd = { sizeof pfd, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 32 };
+    int pf = ChoosePixelFormat(d, &pfd);
+    return pf && SetPixelFormat(d, pf, &pfd);
+}
+/* the current drawable's vsync interval: k, or if that cannot be set, what the drawable has (choose_vsync retries) */
+static void apply_interval(int k) {
+    if (swap_interval_fn && swap_interval_fn(k)) { __atomic_store_n(&vsync_interval, k, __ATOMIC_RELEASE); return; }
+    int got = get_interval_fn ? get_interval_fn() : 0;
+    if (got < 0 || got > 8) got = 0;
+    LOG("gs: vsync interval %d not set: it is %d\n", k, got);
+    __atomic_store_n(&vsync_interval, got, __ATOMIC_RELEASE);
+}
+/* After DXGI turned off: OpenGL moves from the hidden helper window to the game window. The game window gets the
+   helper's exact pixel format, so the same context fits it; the vsync interval goes to the new drawable; the helper
+   window is destroyed by its own thread (gsgl_pump). 0: the context stays on the helper. */
+static int use_window_dc(void) {
+    HDC wdc = GetDC(wnd);
+    PIXELFORMATDESCRIPTOR pfd; int pf = GetPixelFormat(dc);
+    if (!wdc || !pf || !DescribePixelFormat(dc, pf, sizeof pfd, &pfd) || !SetPixelFormat(wdc, pf, &pfd) || !wglMakeCurrent(wdc, glrc)) {
+        DWORD e = GetLastError();
+        if (wdc) ReleaseDC(wnd, wdc);
+        if (!wglMakeCurrent(dc, glrc)) no_ctx = 1;   /* a failed wglMakeCurrent leaves no context current */
+        LOG("gs: OpenGL cannot draw to the game window (pixel format %d, error %lu)\n", pf, e);
+        return 0;
+    }
+    dc = wdc;
+    apply_interval(vsync_interval);
+    __atomic_store_n(&vsync_recheck, 1, __ATOMIC_RELEASE);   /* DXGI capped the interval at 4: choose again */
+    InterlockedExchange(&helper_drop, 1);
+    return 1;
+}
+/* graphics thread, DXGI just turned off during play: on to SwapBuffers, or stop drawing and let the EE thread end
+   the game as a closed window (code 5) */
+static void wgl_or_dead(void) {
+    if (use_window_dc()) { InterlockedExchange(&refit, 1); return; }
+    LOG("gs: no way left to show the picture: the game ends (BMX2_PRESENT=gl starts with SwapBuffers)\n");
+    InterlockedExchange(&gl_dead, 1);
+    if (no_ctx) {
+        /* no context at all: no more OpenGL may run on this thread, and the GS work cannot be skipped (SIGNAL and
+           FINISH reach the EE through it). The EE thread ends the game at its next pump; if it waits on this
+           thread instead, the game ends here */
+        Sleep(6000);
+        LOG("gs: the game thread did not end the game: ending it from the graphics thread\n");
+        exit(5);
+    }
+}
+static int start_again(int show_window, int scale, HGLRC legacy);
+#endif
 int gsgl_init(int show_window, int scale) {
     S = scale < 1 ? 1 : scale > SMAX ? SMAX : scale;   /* the GPU's limit is applied once the context is made */
     shown = show_window;
@@ -2818,7 +2935,7 @@ int gsgl_init(int show_window, int scale) {
     shot_dir = getenv("GS_SHOT");
     if (getenv("GS_SHOT_EVERY")) shot_every = atoi(getenv("GS_SHOT_EVERY"));
     if (shot_every < 1) shot_every = 1;
-    if (getenv("GS_FRAME_TIMES")) { extern int g_ft_on; ftimes = 1; g_ft_on = 1; atexit(ftimes_report); }
+    if (getenv("GS_FRAME_TIMES") && !ftimes) { extern int g_ft_on; ftimes = 1; g_ft_on = 1; atexit(ftimes_report); }
     /* GS_SHOT_FROM / GS_SHOT_TO=<frame>: only shoot inside that frame range */
     if (getenv("GS_SHOT_FROM")) shot_from = strtoull(getenv("GS_SHOT_FROM"), 0, 10);
     if (getenv("GS_SHOT_TO")) shot_to = strtoull(getenv("GS_SHOT_TO"), 0, 10);
@@ -2908,25 +3025,34 @@ int gsgl_init(int show_window, int scale) {
     wnd = CreateWindowA("bmx2recomp", title, WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
-    if (shown && g_cfg.fullscreen) set_fullscreen(wnd, g_cfg.fullscreen);
-    PIXELFORMATDESCRIPTOR pfd = { sizeof pfd, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 32 };
-    dc = GetDC(wnd);
-    int pf = ChoosePixelFormat(dc, &pfd);
-    if (!pf || !SetPixelFormat(dc, pf, &pfd)) return 0;
-    HGLRC legacy = wglCreateContext(dc);
-    if (!legacy || !wglMakeCurrent(dc, legacy)) return 0;
+    /* a window with a pixel format cannot get a DXGI swap chain (E_ACCESSDENIED): the context is made on a
+       hidden window; the game window gets the pixel format only if the DXGI present is not available */
+    const char *pe = getenv("BMX2_PRESENT");
+    int try_dx = shown && !force_gl && !(pe && !strcmp(pe, "gl"));
+    if (shown && !try_dx && !force_gl) LOG("gs: BMX2_PRESENT=gl: SwapBuffers\n");
+    helper = try_dx ? CreateWindowA("bmx2recomp", "", WS_POPUP, 0, 0, 1, 1, NULL, NULL, wc.hInstance, NULL) : NULL;
+    dc = GetDC(helper ? helper : wnd);
+    HGLRC legacy = NULL;
+#define START_FAIL(...) do { LOG(__VA_ARGS__); return helper ? start_again(show_window, scale, legacy) : 0; } while (0)
+    if (!set_pixel_format(dc)) START_FAIL("gs: no pixel format (error %lu)\n", GetLastError());
+    legacy = wglCreateContext(dc);
+    if (!legacy || !wglMakeCurrent(dc, legacy)) START_FAIL("gs: no OpenGL context (error %lu)\n", GetLastError());
     typedef HGLRC (WINAPI *create_fn)(HDC, HGLRC, const int *);
     create_fn create = (create_fn)(void *)wglGetProcAddress("wglCreateContextAttribsARB");
-    if (!create) { LOG("gs: wglCreateContextAttribsARB missing\n"); return 0; }
+    if (!create) START_FAIL("gs: wglCreateContextAttribsARB missing\n");
     const int attrs[] = { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0 };   /* 3.3 core */
     HGLRC core = create(dc, NULL, attrs);
     glrc = core;
-    if (!core) { LOG("gs: no OpenGL 3.3 core context\n"); return 0; }
-    wglMakeCurrent(dc, core);
+    if (!core) START_FAIL("gs: no OpenGL 3.3 core context\n");
+    if (!wglMakeCurrent(dc, core)) START_FAIL("gs: the OpenGL 3.3 context cannot be made current (error %lu)\n", GetLastError());
+#undef START_FAIL
     wglDeleteContext(legacy);
     swap_interval_fn = (BOOL (WINAPI *)(int))(void *)wglGetProcAddress("wglSwapIntervalEXT");
-    if (swap_interval_fn) swap_interval_fn(0);   /* choose_vsync() decides at the first present */
-    present_watch_start();
+    get_interval_fn = (int (WINAPI *)(void))(void *)wglGetProcAddress("wglGetSwapIntervalEXT");
+    if ((uintptr_t)get_interval_fn <= 3 || (intptr_t)get_interval_fn == -1) get_interval_fn = NULL;   /* some drivers' "missing" */
+    if ((uintptr_t)swap_interval_fn <= 3 || (intptr_t)swap_interval_fn == -1) swap_interval_fn = NULL;
+    apply_interval(0);   /* choose_vsync() decides at the first present */
+    { static int watching; if (!watching) { watching = 1; present_watch_start(); } }   /* once: start_again comes back here */
 #endif
 #define X(r, n, a) n = (r (APIENTRY *) a)(void *)GL_PROC(#n); if (!n) { LOG("gs: missing %s\n", #n); return 0; }
     GLF(X)
@@ -2996,7 +3122,37 @@ int gsgl_init(int show_window, int scale) {
     glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 16, (void *)0);
     uvr_off();
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    if (shown) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); swap_now(); }
+#ifdef _WIN32
+    if (helper && !dxp_init(wnd) && !use_window_dc())   /* FreeSync: DXGI flip model, else SwapBuffers */
+        return start_again(show_window, scale, NULL);
+    /* after the present path is known: Borderless needs its extra row only with SwapBuffers */
+    if (shown && g_cfg.fullscreen) {
+        set_fullscreen(wnd, g_cfg.fullscreen);
+        if (dxp_on()) {   /* the full-screen size now, while a failure can still start again on a new window */
+            RECT r; GetClientRect(wnd, &r);
+            dxp_begin(r.right, r.bottom);
+            if (!dxp_on()) {
+                if (!use_window_dc()) return start_again(show_window, scale, NULL);
+                refit_borderless(wnd);
+            }
+        }
+    }
+#endif
+    if (shown && !dxp_on()) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); swap_now(); }
     gsgl_pump();
     return 1;
 }
+#ifdef _WIN32
+/* start-up on the hidden helper failed: once more, all from the start, with SwapBuffers on a new game window that
+   picks its own pixel format (the helper's may not fit it, or the window kept DXGI's claim) */
+static int start_again(int show_window, int scale, HGLRC legacy) {
+    LOG("gs: starting OpenGL again on a new game window (SwapBuffers)\n");
+    wglMakeCurrent(NULL, NULL);
+    if (legacy) wglDeleteContext(legacy);
+    if (glrc) { wglDeleteContext(glrc); glrc = NULL; }
+    DestroyWindow(helper); helper = NULL; helper_drop = 0;
+    DestroyWindow(wnd); wnd = NULL; is_full = 0; row_now = 0; __atomic_store_n(&extra_row, 0, __ATOMIC_RELEASE);
+    nmons = 0; mon_found = prim_found = 0; no_ctx = 0; force_gl = 1;
+    return gsgl_init(show_window, scale);
+}
+#endif

@@ -169,6 +169,57 @@ in the old wait either and still act at once.
   sharp vs original: 0 frames over 17 ms both, worst 4.8 vs 3.6 ms, 99th percentile 3.3 vs 2.7 ms, 0
   underruns. MOVIE_DECODER=ipu: not sharp (only mpeg.c fills the ring).
 
+## FreeSync: DXGI flip-model present (2026-12-30, ported from MH2 tests\wt_dxgi, not committed)
+- Windows only (runtime/dxpresent.c, whole file under _WIN32). OpenGL renders on a hidden 1x1 helper window; the
+  game window gets a FLIP_DISCARD swap chain (tearing allowed when supported). present_rect_ draws into a GL FBO
+  shared with the D3D11 back buffer through WGL_NV_DX_interop2, then Present(vsync_interval). All three window
+  modes get it; Borderless has no extra row then (the row is only for SwapBuffers). DXGI interval max 4: past
+  240 Hz want=1.
+- Fallback: a DXGI failure moves the context to the game window (same pixel format) with SwapBuffers; Borderless
+  gets its row back (refit_borderless). If that fails too, start-up is redone with SwapBuffers, else exit 5.
+  BMX2_PRESENT=gl starts on SwapBuffers; BMX2_DXP_FAIL=<n> turns DXGI off at present n (test).
+- gsthread.c: the EE thread takes sent messages while waiting for the GS stage (Present/ResizeBuffers send to
+  the window); WM_SYSCOMMAND move/size is reposted meanwhile.
+- Links -ld3d11 -ldxgi -ldxguid (build.sh and launcher LINK); android/build_pc.sh leaves dxpresent.c out.
+  Launcher change: LAUNCHER_VERSION bump owed at release.
+- Checked on the Dell (60 Hz, RX 7900 XTX), 1500 frames each, no screenshots: windowed, fullscreen 0 frames over
+  17 ms; borderless 0, 47 and 145 in three runs (GL borderless 0: open, look at it in the hand test); fallback
+  in fullscreen and borderless works, mode kept. Screenshot runs (GS_SHOT_WINDOW at 3440x1440) add ~130 ms gaps.
+  Builds: Windows, Linux (WSL), Android arm64, null GS. Codex 5 rounds; open by choice: VSync on uses interval 1
+  (as MH2; Microsoft's VRR doc asks for interval 0 + tearing in windows), --frames exit can say 0 after a failed
+  fallback (test path only).
+- Samsung LC49G95T (5120x1440, 240 Hz, primary) runs 2026-12-30, 1440 timed frames each (GS_PRIMARY_MONITOR=1):
+  windowed DXGI 0 over 17 ms; fullscreen DXGI 614, borderless DXGI 596 (all ~20 ms, 0 over 25 ms);
+  fullscreen SwapBuffers 630 over 17 ms, 5 over 25 ms, 22 present gaps (worse than DXGI). Fullscreen DXGI at
+  scale 2: 0 over 17 ms. Later runs showed the real cause: every other frame (each new 30 fps movie
+  picture; all 1500 test frames are the intro movies) took ~18-21 ms, and only with variable refresh active
+  (Samsung fullscreen/borderless; the Dell runs at 60 Hz). NO_VSYNC=1: 0 over 17 ms. Cause: DXGI Present
+  interval 4 at 240 Hz. Fix in choose_vsync: with DXGI the interval is at most 1 and the timer paces 60.00 Hz
+  (as 144 Hz screens already did). After it: Samsung fullscreen 0, borderless 0; Dell full/bord/win 0.
+  Codex r6: no bug; on fixed 120/240 Hz a short-then-long hold is possible (not measured; no such screen here);
+  the SwapBuffers fallback still asks 2 or 4 as before. MH2 has the same rule (its FreeSync test).
+- Riding runs (fs-run/run_ride.sh, NOTES "Pad" route, 9000 frames, riding from 7900, shot at 8600 shows riding):
+  Samsung fullscreen 0 of 8940 over 17 ms (riding 0). Dell fullscreen (60 Hz) 635 over 17 ms, 104 while riding
+  (98 of them 17.x ms), plus loading spikes 589 ms @5433 and 308 ms @3058; same present path as before the fix
+  (interval was already 1 at 60 Hz), so not caused by it. Why (2026-12-30, --log-frames present lines, frames
+  7900+): on the Dell every present was queued 35.7 ms and blocked 14.4 ms in Present: both queues full (EE 2
+  frames ahead, gsthread.c gst_present; DXGI's own queue), ~50 ms from game to screen. The old SwapBuffers path
+  is the same (35.5 / 14.5 ms, 140 riding frames over 17 ms), so it predates the port. Samsung (240 Hz,
+  interval 1): queued 0, 3.6 ms in Present. Dell reports exactly 60/1 Hz (QueryDisplayConfig). Likely
+  mechanism: after a load spike pace() catches up (kernel.c "later frames catch up") and fills the queues; at
+  equal rates (timer 60.00, display 60) they never drain, and small timing jitter shows as 17-18 ms frames.
+  FIXED (2026-12-30, uncommitted): DXGI already had SetMaximumFrameLatency(1). Now with vsync on PC the EE
+  runs 1 frame ahead, not 2 (gsthread.c gst_present; GS_FRAMES_AHEAD=n overrides; Android keeps 2), and a slow
+  frame no longer makes later frames catch up (kernel.c pace; PACE_CATCHUP=1 = old way). vsync_interval is now
+  written and read atomically (Codex r7). Dell rides, 8940 frames: old 635/590 over 17 ms, 104/209 riding,
+  ~50 ms queued+present; either change alone 330 / 28 over 17 ms but ~60 present gaps; both 36/70/69/36 over
+  17 ms, 2-6 gaps, 0-3 underruns, ~33 ms (one outlier run of 690 / 585 gaps / 603 underruns, not repeated);
+  half a frame of catch-up instead: 1000/1562 over 17 ms (worse, dropped). Open (Codex r7): no catch-up loses
+  time after repeated short slow frames, so on a slower PC sound could run dry. Not run on the Samsung (no
+  runs left), Linux, Android or a slow PC.
+- Not done: a person looking at FreeSync on the Samsung (monitor OSD refresh counter), PresentMon check of
+  Independent Flip, a cheaper 4x path for 5120x1440.
+
 ## State (2026-11-30): v1.0.0, complete
 The user played by hand (about 26 minutes, what was played not recorded)
 and found everything working; the log had no warning lines. v0.2.5 moved

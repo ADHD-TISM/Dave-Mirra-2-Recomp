@@ -1220,7 +1220,7 @@ def _flags(P, src):
     return f
 
 
-LINK = ["-static", "-Wl,--stack,67108864", "-lwinmm", "-lgdi32", "-luser32", "-lopengl32"]
+LINK = ["-static", "-Wl,--stack,67108864", "-lwinmm", "-lgdi32", "-luser32", "-lopengl32", "-ld3d11", "-ldxgi", "-ldxguid"]
 
 
 def link_args():

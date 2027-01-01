@@ -64,5 +64,5 @@ else
   icon=; [ -f gen/bmx2.ico ] && icon=-DBMX2_ICON
   ${WINDRES:-windres} -I gen -I runtime $icon -i runtime/bmx2.rc -O coff -o $OBJ/bmx2_res.o
 fi
-$CC -g $OBJ/*.o -o build/bmx2.exe -Wl,--stack,67108864 -lwinmm -lgdi32 -luser32 -lopengl32
+$CC -g $OBJ/*.o -o build/bmx2.exe -Wl,--stack,67108864 -lwinmm -lgdi32 -luser32 -lopengl32 -ld3d11 -ldxgi -ldxguid
 echo "built build/bmx2.exe"
