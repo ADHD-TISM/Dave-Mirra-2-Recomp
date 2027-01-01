@@ -16,6 +16,12 @@ xref search). Names come from `tools/names.txt`; add confirmed ones there.
 `tools/dis.py` needs capstone (not installed) and REA cannot analyse MIPS ELFs
 on Windows, so use eedis.py. Workflow summary: skill `ps2-static-recomp`.
 
+**New worktree or test copy (2027-01-01):** git does not track `gen/`, `gen_iop/` or `gen_vu/`. Copy all three,
+including **`gen_vu/vu1_rec.h`**. Without that file `vu.c` builds the VU1 interpreter only, with no error: riding
+is sluggish, `build/obj/runtime_vu.o` is ~120 KB instead of ~2.9 MB, and the log says `VU1 code ... not
+recompiled, interpreting`. Do not copy `build/obj` from another tree (older sources are then not rebuilt), or
+`touch` the changed sources afterwards. `git diff` misses staged changes: use `git diff HEAD`.
+
 ## Modern-port work (2026-12-12, after v1.0.5, not released)
 Checklist and status: `docs/modern-port-checklist.md`, `docs/modern-port-status.md` (work list there).
 - Internal resolution 1-8x or `scale = match` (picture height on screen / game rows, rounded up,
@@ -28,6 +34,56 @@ Checklist and status: `docs/modern-port-checklist.md`, `docs/modern-port-status.
 - Present filters: smooth (area, default), nearest, bilinear, sharp (sharp bilinear).
 - Test harness (scratch, not in the repo): the game reads bmx2.ini from the disc folder, so test
   runs write a temporary disc\bmx2.ini (gamepad = 0, volume = 5) and pass --scale.
+
+## Remap pages (2026-12-31, branch remap from b6a0e5a, UNCOMMITTED)
+Controls has two new rows, ported from Tenchu's runtime (config.c padmap, pad.c, menu.c):
+- **Remap controller** and **Remap keyboard and mouse**: Back, Reset to defaults, then one row per PS2
+  control in two columns. Left: what the control does in the game. Right: its button or key; "None" in
+  red when it has none (after Clear).
+- Capture: Cross / Enter, then the new input (pad: button, trigger past 62%, stick past 62%; keys: any
+  named key or mouse button, not Esc). 8 s timeout; Esc on the keyboard cancels. A control that had the
+  new input gets the rebound control's old input (swap), so no control silently loses its button
+  (WRC's review trap: Throttle left with no button). The swap is logged.
+- bmx2.ini `pad_<control> = input[,input]` (pad_up ... pad_rstick_right; inputs a b x y lb rb lt rt
+  back start ls rs dpad_up ... lstick_up ... rstick_right none). Written for all 24 controls when the
+  layout changes. Files without pad_ keys load the built-in layout.
+- The built-in layout keeps the old gamepad_in code (cfg_pad_is_default), so it plays exactly as
+  before. A changed layout goes through gamepad_mapped (Tenchu's pad_sources, rescaled sticks).
+  Players 1 and 2 use the same layout. The menu reads raw pad bits (pad_menu_buttons), so menu moves
+  and Select+Start do not follow the layout.
+- An arrow key that no control uses still works as the D-pad (cfg_arrow_free, from Tenchu), so the
+  game's menus work after the arrows are rebound.
+- Android: Remap controller works (the app's pads); the keyboard row says "Not on Android".
+- PAD_SCRIPT knows rs_up, rs_down, rs_left, rs_right (the right stick all the way), for tests.
+- MENU_TEST knows k<code>: that virtual key is held for a key binding.
+
+Action names (left column), source: the game's own Options > Controller 1 screen, read in a
+screenshot (2026-12-31, the PS2 picture of UILIB.ZAL ControllerFrame, Normal and Expert setups give
+the same labels): D-pad up START (AUTO-ACCELERATE) in Normal, (MANUAL ACCELERATE) in Expert ->
+"Accelerate"; Down BRAKE; Left/Right and the left stick NAVIGATE; Cross START/JUMP (Cross is also
+Select in the menus); Circle MODIFIER; Triangle GRIND/STALL (and Cancel/Back in the menus); Square
+TRICK; L1 L2 R1 R2 SPIN/SLIDE. Start: the pause menu. Select, L3, R3 and the right stick are not on
+the picture.
+
+Unused buttons ("Not used"), checked 2026-12-31: two turbo ProQuest rides (Woodward Camp, route in
+tests\remap-probe\ride.sh) gave 35 identical screenshots (frames 4000-10800, every 200). A third ride
+with Select (8200), L3 (8500), R3 (8800) and the right stick up, left, down, right (9100-9760) pressed
+while riding gave the same 35 pictures. Not checked: menus, the park editor, multiplayer.
+
+Codex round 1 (2026-12-31), fixed: a swap from a control with no input left another control without
+one (now it keeps the shared input); F1 closed the menu during a key binding (key messages are taken
+while binding; F11 cannot be bound); an input just bound and still held when Select+Start closed the
+menu reached the game (fixed then by a 1.5 s wait at close; replaced 2027-01-01, below); an arrow key cleared on purpose still worked as the D-pad (the fallback now needs that
+direction to have some key). Kept: Reset settings leaves both layouts alone (its help says so).
+Codex round 2 limits FIXED (2027-01-01): closing no longer waits. pad.c pad_vsync holds back, per
+player, every PS2 button and stick axis still held when the menu closes until that one is let go (axis:
+back within 2 of rest). So player 2 delays nothing, nothing held leaks after any time, and a light
+trigger bound to a stick is held back too. menu.c held_any and pad.c pad_analog_held are gone.
+Codex 2 rounds on it: a frame the player's pad missed neither ends nor (alone) starts the hold-back (keys held
+then are added; 3 misses = pad gone); PAD_SCRIPT players are skipped; an axis is released at exactly 128 or when
+pushed the other way; state is cleared at each close. Accepted limit: a fresh press of the same PS2 button from a
+second device (pad Cross held, then Space) stays blocked until both are let go. Alt+Enter, F-keys and Tab were not
+in the old wait either and still act at once.
 
 ## Known limits
 - skip_intro = after_first (2026-12-12): a 31-frame IPU stall right after a title press that does
@@ -1799,8 +1855,8 @@ player 2 pad); Exit game (press twice).
 - Keys reach it through the window procedure (menu_on_key; Esc opens it);
   pads are polled (pad_menu_buttons: the player slots, slot 0 also with
   gamepad = 0 while the menu is open). The motors stop while paused. On
-  close it waits up to 1.5 s for menu keys/buttons to be released so the
-  game does not see them.
+  close, buttons and sticks still held are held back from the game until
+  each is let go (pad.c pad_vsync; before 2027-01-01 a 1.5 s wait).
 - Applied at once: g_cfg fields (widescreen, stretch, smooth, gamepad,
   rumble, pad2 are read live), fullscreen through set_fullscreen, vsync
   through choose_vsync (now reads g_cfg.vsync each time), volume through

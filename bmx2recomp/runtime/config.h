@@ -38,7 +38,26 @@ typedef struct {
     int pad1;               /* player 1 (port 1): 1 a gamepad and the keyboard, 0 the keyboard alone */
     int pad2;               /* player 2 (port 2): 0 off, 1 the next gamepad (the first one when player 1 is the keyboard) */
     int keys[CFG_NKEYS][2]; /* virtual-key codes, 0 = none */
+    int padmap[CFG_NKEYS][2]; /* PS_ inputs per PS2 control, PS_NONE = none */
 } bmx2_cfg;
+
+/* gamepad inputs (XInput layout) a PS2 control can be bound to: bmx2.ini pad_<control> = <input>[,<input>],
+   e.g. pad_cross = a,rt (pad_up ... pad_rstick_right: the key_ names with pad_) */
+enum { PS_NONE, PS_A, PS_B, PS_X, PS_Y, PS_LB, PS_RB, PS_LT, PS_RT, PS_BACK, PS_START, PS_LS, PS_RS,
+       PS_DUP, PS_DDOWN, PS_DLEFT, PS_DRIGHT, PS_LSU, PS_LSD, PS_LSL, PS_LSR, PS_RSU, PS_RSD, PS_RSL, PS_RSR, PS_N };
+const char *cfg_source_name(int s);     /* ini name: "a", "lt", "lstick_up", "none" */
+const char *cfg_source_label(int s);    /* menu text: "Cross", "L2", "Left stick up" */
+const char *cfg_control_label(int b);   /* a PS2 control: "Cross", "Left stick up" */
+const char *cfg_action_label(int b);    /* remap pages: what the control does in the game, "Trick" */
+const char *cfg_pad_key(int b);         /* "pad_cross" */
+void cfg_pad_defaults(void);
+int cfg_pad_is_default(void);           /* 1: the gamepad layout is the built-in one */
+void cfg_pad_value(int b, char *out, int n);   /* the ini value of control b's gamepad inputs */
+const char *cfg_key_setting(int b);     /* "key_cross" */
+void cfg_key_defaults(void);
+void cfg_key_value(int b, int label, char *out, int n);   /* control b's keys: label 0 for bmx2.ini, 1 for the menu */
+int cfg_key_held(void);                 /* the first key or mouse button with a name held now, 0 = none */
+int cfg_arrow_free(int vk);             /* 1: no control uses this arrow key */
 
 extern bmx2_cfg g_cfg;
 void config_load(const char *path);

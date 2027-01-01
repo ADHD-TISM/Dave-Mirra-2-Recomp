@@ -45,7 +45,7 @@ static volatile int open_by_esc;   /* the open request came from Escape alone (p
 enum { IT_RESUME, IT_RESET, IT_EXIT,
        IT_FULL, IT_SCALE, IT_FILTER, IT_VSYNC, IT_WIDE, IT_ASPECT, IT_MONITOR,
        IT_VOLUME,
-       IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE,
+       IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_REMAP, IT_KEYS,
        IT_LOGS, IT_COPYLOG, IT_ABOUT, IT_N };
 enum { TAB_GAME, TAB_DISPLAY, TAB_SOUND, TAB_CONTROLS, TAB_HELP, TAB_N };
 static const int tab_first[TAB_N + 1] = { IT_RESUME, IT_FULL, IT_VOLUME, IT_PAD1, IT_LOGS, IT_N };
@@ -55,19 +55,21 @@ static const char *const label[IT_N] = {
     "Resume", "Reset settings", "Exit game",
     "Window mode", "3D resolution", "Filter", "Vsync", "Widescreen", "Picture shape", "Monitor",
     "Volume",
-    "Player 1", "Player 2", "Vibration", "Stick deadzone",
+    "Player 1", "Player 2", "Vibration", "Stick deadzone", "Remap controller", "Remap keyboard and mouse",
     "Open log folder", "Copy log", "Version and licences",
 };
 static const char *const help[IT_N] = {
     [IT_RESUME] = "Go back to the game.",
-    [IT_RESET] = "Returns the settings in this menu to their defaults, except Window mode. Your key bindings stay as they are.",
+    [IT_RESET] = "Returns the settings in this menu to their defaults, except Window mode. Your button and key layouts stay as they are.",
     [IT_EXIT] = "Closes the game. Progress since your last save is lost.",
 #ifdef __ANDROID__
     [IT_FULL] = "A PC setting. It changes nothing on a phone.",
     [IT_MONITOR] = "A PC setting. It changes nothing on a phone.",
     [IT_LOGS] = "Only in the PC versions.",
     [IT_COPYLOG] = "Only in the PC versions.",
+    [IT_KEYS] = "Only in the PC versions.",
 #else
+    [IT_KEYS] = "Choose the key or mouse button for each action.",
     [IT_FULL] = "Borderless looks like Fullscreen; try it if Alt+Tab makes the game stop for a moment. F11 or Alt+Enter also switches.",
     [IT_MONITOR] = "The screen the game opens on. The window moves there at the next start.",
     [IT_LOGS] = "Opens the game's folder. bmx2.log is the log of this run.",
@@ -84,6 +86,7 @@ static const char *const help[IT_N] = {
     [IT_RUMBLE] = "The gamepad vibrates when the game asks for it: while grinding and on a few surfaces.",
     [IT_DEADZONE] = "How far a stick must move before it counts. If the rider turns while you do not touch the stick, raise this.",
     [IT_ABOUT] = "The version, and what this program is built from.",
+    [IT_REMAP] = "Choose the gamepad button for each action. Players 1 and 2 use the same layout.",
 };
 /* the Version and licences page: what this program is built from, and under which licences.
    The full texts are in the source's third_party folder and THIRD_PARTY_NOTICES.txt. */
@@ -151,6 +154,13 @@ static const char *const lic_text[] = {
 };
 #define N_LIC (int)(sizeof lic_text / sizeof lic_text[0])
 static int page_top = -1;                 /* the Version and licences page: its first line shown; -1 = the settings rows */
+/* the remap pages, rpage 1 the gamepad and 2 the keyboard: Back, Reset to defaults, then one row per PS2 control, in two
+   columns. The left column of a row says what the control does in the game, the right one its button or key */
+enum { RM_BACK, RM_RESET, RM_FIRST, RM_N = RM_FIRST + CFG_NKEYS, RM_ROWS = (RM_N + 1) / 2 };
+enum { RM_TOP = 128, RM_ROW = 36, RM_H = 34 };
+int pad_capture(void);
+static int rpage, sel2, capture, map_dirty, key_dirty;   /* capture: 1 wait for release, 2 wait for a press, 3 (keys) bound, wait for release */
+static DWORD capture_t;
 static volatile LONG page_last;           /* the highest page_top: 0 when all lines fit (menu_render) */
 /* Stick deadzone row: Default (XInput's), then these percents */
 static const int deadzone_steps[] = { -1, 0, 5, 10, 15, 20, 25, 30, 35, 40 };
@@ -345,6 +355,9 @@ static void value_text(int i, char *out, size_t n) {
 #else
     case IT_LOGS: snprintf(out, n, "%s", logs_state > 0 ? "Opened" : logs_state == -2 ? "Busy, try again" : logs_state < 0 ? "Could not open" : ""); break;
     case IT_COPYLOG: snprintf(out, n, "%s", copylog_state > 0 ? "Copied" : copylog_state == -1 ? "No log file" : copylog_state < 0 ? "Could not copy" : ""); break;
+#endif
+#ifdef __ANDROID__
+    case IT_KEYS: snprintf(out, n, "%s", "Not on Android"); break;
 #endif
     case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
     case IT_RESET: snprintf(out, n, "%s", reset_state == 1 ? "Press again to reset" : reset_state == 2 ? "Done, saved" :
@@ -554,16 +567,28 @@ void menu_size(int cw, int ch, int *w, int *h) {
 }
 
 /* rows / values copied under the lock: the renderer may run on the GS stage */
-typedef struct { int sel, rail, hover, page, keyboard; int at[IT_N], count[IT_N]; char val[IT_N][64]; } snap_t;   /* page: page_top */
+typedef struct { int sel, rail, hover, page, keyboard, rpage, sel2, capture; int at[IT_N], count[IT_N]; char val[IT_N][64]; char rm[RM_N][48]; } snap_t;   /* page: page_top */
 static snap_t snap;
+/* the right column of remap row i: the control's button or key, "None" when it has none */
+static void remap_text(int i, char *out, size_t n) {
+    out[0] = 0;
+    if (!rpage || i < RM_FIRST || i >= RM_N) return;
+    int b = i - RM_FIRST, a = g_cfg.padmap[b][0], c = g_cfg.padmap[b][1];
+    if (capture && capture < 3 && sel2 == i) snprintf(out, n, "press...");
+    else if (rpage == 2) cfg_key_value(b, 1, out, (int)n);
+    else if (a && c) snprintf(out, n, "%s / %s", cfg_source_label(a), cfg_source_label(c));
+    else snprintf(out, n, "%s", cfg_source_label(a ? a : c));
+}
 static void snapshot(void) {
     static snap_t s;
     memset(&s, 0, sizeof s);                 /* zeroed past each string: compared whole below */
     s.sel = sel; s.rail = on_rail; s.hover = hover; s.page = page_top; s.keyboard = by_keyboard;
+    s.rpage = rpage; s.sel2 = sel2; s.capture = capture;
     for (int i = 0; i < IT_N; i++) {
         value_text(i, s.val[i], sizeof s.val[i]);
         s.at[i] = choice(i, &s.count[i]);
     }
+    for (int i = 0; i < RM_N; i++) remap_text(i, s.rm[i], sizeof s.rm[i]);
     AcquireSRWLockExclusive(&lock);
     int same = !memcmp(&snap, &s, sizeof s);
     snap = s;
@@ -806,7 +831,7 @@ static void row_value(const snap_t *sn, int i, float right, float y, float h, fl
     }
     if (!settable(i)) {
         if (sn->val[i][0]) text(F_BODY, sn->val[i], right - room, y, room, h - 2, RIGHT, c);
-        else if (i == IT_ABOUT) { line(right - 9, cy - 6, right - 3, cy, 2.2f, c); line(right - 3, cy, right - 9, cy + 6, 2.2f, c); }
+        else if (i == IT_ABOUT || i == IT_REMAP || i == IT_KEYS) { line(right - 9, cy - 6, right - 3, cy, 2.2f, c); line(right - 3, cy, right - 9, cy + 6, 2.2f, c); }
         return;
     }
     float w = text_w(F_BODY, sn->val[i]) + 2, max = room - 44;
@@ -897,6 +922,32 @@ static void draw_about(const snap_t *sn, float cw) {
     if (last) hint(x, "Up", "Down", from < last ? "Scroll: more below" : "Scroll");
 }
 
+/* the remap pages, two columns: the action on the left of each row, its button or key on the right; a control with
+   none is red, so a control left without one after a change is seen */
+static void draw_remap(const snap_t *sn, float cw) {
+    float col = (cw - 24) / 2;
+    for (int i = 0; i < RM_N; i++) {
+        float x = (float)(i / RM_ROWS) * (col + 24), y = RM_TOP + RM_ROW * (float)(i % RM_ROWS); int on = i == sn->sel2;
+        if (on) rrect(x, y, col, RM_H, 10, 0, C_WHITE);
+        const char *l = i == RM_BACK ? "Back" : i == RM_RESET ? "Reset to defaults" : cfg_action_label(i - RM_FIRST);
+        float lw = text_w(F_SMALL, l) + 4;
+        text(F_SMALL, l, x + 14, y, lw, RM_H - 1, LEFT, on ? C_DARK : i < RM_FIRST ? C_ACCENT : C_TEXT);
+        int none = i >= RM_FIRST && !strcmp(sn->rm[i], "None");
+        text(F_SMALL, sn->rm[i], x + 14 + lw + 8, y, col - 36 - lw, RM_H - 1, RIGHT,
+             on && sn->capture ? RGB(176, 32, 40) : none ? on ? RGB(176, 32, 40) : RGB(255, 140, 130) : on ? C_DARK : C_WHITE);
+    }
+    int kb = sn->keyboard; float x = 0;
+    if (sn->capture) {
+        const char *m = sn->rpage == 2 ? "Press the key or mouse button to use" : "Press the pad button, trigger or stick direction to use";
+        float w = text_w(F_SMALL, m) + 4; text(F_SMALL, m, 0, 655, w, 25, LEFT, C_ACCENT);
+        hint(w + 24, "Esc", NULL, "Cancel");
+        return;
+    }
+    x = hint(x, kb ? "Enter" : "X", NULL, sn->sel2 < RM_FIRST ? "Select" : "Change");
+    if (sn->sel2 >= RM_FIRST) x = hint(x, kb ? "Del" : "^", NULL, "Clear");
+    hint(x, kb ? "Esc" : "O", NULL, "Back");
+}
+
 /* pix: w x h pixels (menu_size), top row first, RGBA in memory order, alpha not multiplied in */
 void menu_render(u32 *pix, int w, int h) {
     px = pix; pw = w; ph = h;
@@ -908,12 +959,13 @@ void menu_render(u32 *pix, int w, int h) {
     sn = snap;
     ReleaseSRWLockShared(&lock);
     text(F_SMALL, "Dave Mirra Freestyle BMX 2", 0, 36, 500, 26, LEFT, C_DIM);
-    text(F_TITLE, sn.page >= 0 ? label[IT_ABOUT] : tab_name[tab_of(sn.sel)],
+    text(F_TITLE, sn.rpage ? label[sn.rpage == 2 ? IT_KEYS : IT_REMAP] : sn.page >= 0 ? label[IT_ABOUT] : tab_name[tab_of(sn.sel)],
          0, 60, cw - 120, 56, LEFT, C_WHITE);
     float px0 = cw - text_w(F_SMALL, "Paused") - 4;
     text(F_SMALL, "Paused", px0, 36, cw - px0, 26, LEFT, C_DIM);
     line(px0 - 18, 44, px0 - 18, 55, 3, C_DIM); line(px0 - 11, 44, px0 - 11, 55, 3, C_DIM);
-    if (sn.page >= 0) draw_about(&sn, cw);
+    if (sn.rpage) draw_remap(&sn, cw);
+    else if (sn.page >= 0) draw_about(&sn, cw);
     else draw_main(&sn, cw);
     menu_dump(pix, w, h);
 }
@@ -965,6 +1017,7 @@ static int act_pad_bits(int a) {   /* key_pad_bits for a queued key action */
 }
 int menu_on_key(WPARAM vk, LPARAM l) {
     int repeat = (l >> 30) & 1;           /* auto-repeat of a held key */
+    if (g_menu_open && capture && rpage == 2) return 1;   /* a key binding: capture_key reads the key itself; F1 must not close (Codex) */
     int f1 = vk == VK_F1 && f1_free();
     if (pad_echo(vk)) return 1;
     if (!g_menu_open) {
@@ -989,6 +1042,7 @@ int menu_on_key(WPARAM vk, LPARAM l) {
 #define A_MOUSE (1 << 30)
 #define A_CLICK (1 << 28)
 #define A_RCLICK (1 << 29)   /* right: the value before, less volume */
+#define A_TESTKEY (1 << 27)  /* MENU_TEST k<code> */
 static float mouse_cw;
 #ifdef _WIN32
 static DWORD mouse_pos;
@@ -1053,15 +1107,6 @@ static int pad_actions(int *out, int max) {
     return n;
 }
 
-static int held_any(void) {
-    int b = pad_menu_buttons() & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT | XB_START | XB_BACK | XB_LB | XB_RB | XB_A | XB_B | XB_Y);
-    if (b) return 1;
-    if (!gsgl_has_focus()) return 0;
-    static const int vk[] = { VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_BACK, VK_DELETE, 'Q', 'E', VK_LBUTTON, VK_RBUTTON };
-    for (unsigned k = 0; k < sizeof vk / sizeof vk[0]; k++) if (GetAsyncKeyState(vk[k]) & 0x8000) return 1;
-    return 0;
-}
-
 static void go(int i) { sel = i; exit_armed = reset_state = 0; }
 static void move(int d) {   /* up / down inside the tab */
     int t = tab_of(sel), a = tab_first[t], n = tab_first[t + 1] - a;
@@ -1077,15 +1122,94 @@ static void to_rail(int on) { on_rail = on; go(sel); memset(arrow_fresh, 0, size
    Exit game and when the window is closed). A failed write (bmx2.ini locked
    for a moment) keeps them pending: the next close or the exit tries again. */
 int menu_save_pending(void) {
-    const char *keys[IT_N], *vals[IT_N]; char buf[IT_N][72]; int nk = 0;   /* a monitor name: 63 + "#n" */
+    enum { MAXK = IT_N + 2 * CFG_NKEYS };
+    const char *keys[MAXK], *vals[MAXK]; char buf[MAXK][72]; int nk = 0;   /* a monitor name: 63 + "#n" */
     for (int i = 0; i < IT_N; i++) {
         if (!dirty[i] || !ini_key[i]) continue;
         ini_value(i, buf[nk], sizeof buf[nk]);
         keys[nk] = ini_key[i]; vals[nk] = buf[nk]; nk++;
     }
+    /* a changed layout: every control of it, so the file holds the whole layout */
+    if (map_dirty) for (int b = 0; b < CFG_NKEYS; b++) { cfg_pad_value(b, buf[nk], sizeof buf[nk]); keys[nk] = cfg_pad_key(b); vals[nk] = buf[nk]; nk++; }
+    if (key_dirty) for (int b = 0; b < CFG_NKEYS; b++) { cfg_key_value(b, 0, buf[nk], sizeof buf[nk]); keys[nk] = cfg_key_setting(b); vals[nk] = buf[nk]; nk++; }
     if (!nk || !config_save(keys, vals, nk)) return 0;
-    memset(dirty, 0, sizeof dirty);
+    memset(dirty, 0, sizeof dirty); map_dirty = key_dirty = 0;
     return 1;
+}
+
+/* control b of layout m (gamepad inputs or keys, 0 = none in both) gets input s alone. A control that had s gets b's
+   old input in its place, so no control loses its button and no input does two things. If b had none, a control
+   with a second input keeps only that one, and a control with s alone keeps it too (s then works both): no control
+   is left without a button (Codex) */
+static void remap_bind(int (*m)[2], int b, int s, const char *what) {
+    if (m[b][0] == s || m[b][1] == s) return;   /* already b's: its other input stays */
+    int old = m[b][0] ? m[b][0] : m[b][1];
+    for (int c = 0; c < CFG_NKEYS; c++) {
+        if (c == b) continue;
+        for (int k = 0; k < 2; k++) {
+            if (m[c][k] != s) continue;
+            if (!old && !m[c][!k]) { LOG("menu: %s keeps the %s it shares with %s\n", cfg_control_label(c), what, cfg_control_label(b)); continue; }
+            m[c][k] = old;
+            if (!m[c][0] && m[c][1]) { m[c][0] = m[c][1]; m[c][1] = 0; }
+            LOG("menu: %s now has the %s %s had\n", cfg_control_label(c), what, cfg_control_label(b));
+        }
+    }
+    m[b][0] = s; m[b][1] = 0;
+}
+
+/* one action on a remap page; returns 1 to leave the page */
+static int remap_action(int a) {
+    int *changed = rpage == 2 ? &key_dirty : &map_dirty;
+    switch (a) {
+    case A_UP: sel2 = (sel2 + RM_N - 1) % RM_N; break;
+    case A_DOWN: sel2 = (sel2 + 1) % RM_N; break;
+    case A_LEFT: case A_RIGHT: { int t = (1 - sel2 / RM_ROWS) * RM_ROWS + sel2 % RM_ROWS; sel2 = t < RM_N ? t : RM_N - 1; break; }
+    case A_BACK: return 1;
+    case A_CLEAR:
+        if (sel2 >= RM_FIRST) { int *m = rpage == 2 ? g_cfg.keys[sel2 - RM_FIRST] : g_cfg.padmap[sel2 - RM_FIRST]; m[0] = m[1] = 0; *changed = 1; }
+        break;
+    case A_OK:
+        if (sel2 == RM_BACK) return 1;
+        if (sel2 == RM_RESET) { if (rpage == 2) cfg_key_defaults(); else cfg_pad_defaults(); *changed = 1; LOG("menu: %s layout reset\n", rpage == 2 ? "key" : "gamepad"); break; }
+        capture = 1; capture_t = GetTickCount();
+        LOG("menu: binding %s\n", cfg_control_label(sel2 - RM_FIRST));
+        break;
+    }
+    return 0;
+}
+/* Remap controller: wait until nothing is held, then take the first input pressed (8 s at most) */
+static void capture_pad(void) {
+    if (GetTickCount() - capture_t > 8000) { capture = 0; LOG("menu: binding timed out\n"); return; }
+    if (!gsgl_has_focus()) { capture = 1; return; }   /* in the background: take nothing, and wait for neutral again */
+    int s = pad_capture();
+    if (capture == 1) { if (!s) capture = 2; return; }
+    if (!s) return;
+    int b = sel2 - RM_FIRST;
+    remap_bind(g_cfg.padmap, b, s, "gamepad input"); map_dirty = 1;
+    LOG("menu: %s -> %s\n", cfg_control_label(b), cfg_source_name(s));
+    capture = 0;
+    if (sel2 + 1 < RM_N) sel2++;              /* on to the next control */
+    pad_prev = 0xffff; rep_armed = 0;         /* the press is not a menu action: wait for its release */
+}
+/* Remap keyboard and mouse: the same for a key or mouse button. Its own key message is dropped while capture is set,
+   so capture stays set until the key is released: Enter just bound must not select a row, nor a held arrow move */
+static int test_vk, ntest;   /* MENU_TEST: k<code> holds that key for the binding; ntest: steps, 0 without a test */
+static void capture_key(void) {
+    if (capture < 3 && GetTickCount() - capture_t > 8000) { capture = 0; LOG("menu: binding timed out\n"); return; }
+    if (ntest <= 0 && !gsgl_has_focus()) { capture = capture == 3 ? 0 : 1; return; }
+    if (ntest <= 0 && capture < 3 && GetAsyncKeyState(VK_ESCAPE) & 0x8000) { capture = 0; LOG("menu: binding cancelled\n"); return; }
+    int vk = ntest > 0 ? test_vk : cfg_key_held(), b = sel2 - RM_FIRST;
+    if (capture != 2) {
+        if (vk) return;
+        if (capture == 1) { capture = 2; return; }
+        capture = 0; memset(arrow_fresh, 0, sizeof arrow_fresh);
+        if (sel2 + 1 < RM_N) sel2++;
+        return;
+    }
+    if (!vk) return;
+    remap_bind(g_cfg.keys, b, vk, "key"); key_dirty = 1; capture = 3; test_vk = 0;
+    char t[64]; cfg_key_value(b, 0, t, sizeof t);
+    LOG("menu: %s -> key %s\n", cfg_control_label(b), t);
 }
 
 /* a mouse action: moves the choice to what is under it and returns what a click does there; other actions pass through */
@@ -1094,6 +1218,12 @@ static int mouse_act(int a) {
     int click = a & A_CLICK, back = a & A_RCLICK, x = (a & 16383) - 4096, y = (a >> 14 & 16383) - 4096;
     hover = -1;
     LONG less = __atomic_load_n(&less_at, __ATOMIC_ACQUIRE); int lx = less & 0xffff, lrow = less >> 16, on_less = x >= lx - 10 && x < lx + 22;
+    if (rpage) {
+        int col = (int)(mouse_cw - 24) / 2, c = x >= col + 24, r = (y - RM_TOP) / RM_ROW, i = c * RM_ROWS + r;
+        if (x < 0 || x >= 2 * col + 24 || (!c && x >= col) || y < RM_TOP || (y - RM_TOP) % RM_ROW >= RM_H || r >= RM_ROWS || i >= RM_N) return A_NONE;
+        if (!capture) sel2 = i;
+        return click ? A_OK : A_NONE;
+    }
     if (page_top >= 0) return click ? A_BACK : A_NONE;   /* the licences */
     if (y < TOP) return A_NONE;
     if (x >= 0 && x < RAIL) {
@@ -1117,7 +1247,6 @@ static int mouse_act(int a) {
     return settable(i) && !is_switch(i) && was && lrow == i && on_less ? A_LEFT : A_OK;
 }
 
-static int ntest;              /* MENU_TEST: number of steps, 0 without a test */
 static int test_next(void);
 
 /* ---- the pause loop ---------------------------------------------------------------- */
@@ -1131,7 +1260,7 @@ static void run_menu(void) {
     { POINT q; if (GetCursorPos(&q)) mouse_pos = (DWORD)MAKELONG(q.x, q.y); }   /* where it lies chooses nothing until it moves */
 #endif
     memset(arrow_fresh, 0, sizeof arrow_fresh); rep_armed = 0;
-    nkeys = nkept = 0; page_top = -1;   /* dirty[] keeps settings an earlier save failed to write */
+    nkeys = nkept = 0; page_top = -1; rpage = capture = 0;   /* dirty[] keeps settings an earlier save failed to write */
     reap_log_opener();
     logs_state = 0; copylog_state = 0;            /* a Log folder / Copy log result shows in the menu it was asked in */
     if (!monitor_start_set) {                     /* the monitor setting the window was placed by (only the menu changes it) */
@@ -1161,15 +1290,28 @@ static void run_menu(void) {
             if (!(a & A_MOUSE) && a & A_PADLIKE) { a &= ~A_PADLIKE; if (pad_echo_bits(act_pad_bits(a))) continue; }
             from[n] = pass - 1; act[n++] = a;
         }
+        int pad_at = n;   /* act[pad_at .. pad_at + np): the pad's */
         for (int k = 0; k < np; k++) { from[n] = pass; act[n++] = pact[k]; }
         for (nkept = 0; nkept < nkeys; nkept++) kept[nkept] = keyq[nkept];
         nkeys = 0;
         if (back_request && n < 40) { back_request = 0; from[n] = pass; act[n++] = A_BACK; }
         if (ntest > 0) { int t = test_next(); if (t != A_NONE && n < 40) { from[n] = pass; act[n++] = t; } }
         /* Select+Start closes even when another action in the same poll would come first */
-        for (int k = 0; k < n; k++) if (act[k] == A_CLOSE) { page_top = -1; done = 1; }
+        for (int k = 0; k < n; k++) if (act[k] == A_CLOSE) { page_top = -1; rpage = capture = 0; done = 1; }
+        if (capture && !done) {   /* binding: pad and menu input go to the binding; Esc (keyboard) cancels */
+            if (rpage == 2) capture_key();   /* it reads Esc itself: Backspace is a key to bind */
+            else {
+                for (int k = 0; k < n; k++) if (act[k] == A_BACK && (k < pad_at || k >= pad_at + np)) { capture = 0; LOG("menu: binding cancelled\n"); }
+                if (capture) capture_pad();
+            }
+            n = 0;
+        }
         for (int k = 0; k < n && !done; k++) {
             int a = mouse_act(act[k]);
+            if (rpage) {
+                if (!capture && remap_action(a)) { rpage = 0; n = 0; }
+                continue;
+            }
             if (page_top >= 0) {   /* the licences: Up/Down scroll, OK / Back / Left return to the rows */
                 int last = (int)__atomic_load_n(&page_last, __ATOMIC_ACQUIRE); if (page_top > last) page_top = last;
                 if (a == A_UP && page_top > 0) page_top--;
@@ -1210,6 +1352,12 @@ static void run_menu(void) {
 #endif
                 } else if (sel == IT_ABOUT) {
                     page_top = 0; n = 0;   /* a second click must not hit a page not drawn yet */
+                } else if (sel == IT_REMAP) {
+                    rpage = 1; sel2 = RM_FIRST; n = 0;
+#ifndef __ANDROID__   /* Android: the row only says "Not on Android" */
+                } else if (sel == IT_KEYS) {
+                    rpage = 2; sel2 = RM_FIRST; n = 0;
+#endif
                 } else if (sel == IT_RESET) {   /* two presses, as Exit game; saved at once, so the row tells */
                     if (reset_state == 1 && from[k] > armed_pass) { reset_defaults(); reset_state = menu_save_pending() ? 2 : 3; }
                     else if (reset_state == 0) { reset_state = 1; armed_pass = from[k]; }
@@ -1227,9 +1375,6 @@ static void run_menu(void) {
     }
     g_menu_visible = 0;
     int saved = menu_save_pending();
-    /* keys or buttons still held would reach the game: wait for them to go (1.5 s at most) */
-    DWORD t0 = GetTickCount();
-    while (held_any() && GetTickCount() - t0 < 1500) { gsgl_pump(); gs_present_again(); Sleep(16); }
     nkeys = 0;
     g_pace_restart = 1;                     /* the pause is not a slow frame */
     { void pad_menu_closed(void); pad_menu_closed(); }   /* a pad plugged back in during the pause works at once */
@@ -1238,7 +1383,7 @@ static void run_menu(void) {
 }
 
 /* MENU_TEST=<frame>:<key>,<key>,... (debug): open the menu at that frame and
-   feed it one key every 4 passes: up down left right ok back clear prev next;
+   feed it one key every 4 passes: up down left right ok back clear prev next; k<code> holds that virtual key for a binding;
    m<x>x<y> moves the mouse there, c<x>x<y> clicks there, r<x>x<y> with the right button (pixels of the window) */
 static int test_keys[64], ntest = -1, test_pos; static u64 test_at;
 static void test_load(void) {
@@ -1253,6 +1398,7 @@ static void test_load(void) {
                 !strncmp(p, "right", 5) ? A_RIGHT : !strncmp(p, "ok", 2) ? A_OK : !strncmp(p, "back", 4) ? A_BACK : !strncmp(p, "close", 5) ? A_CLOSE : !strncmp(p, "clear", 5) ? A_CLEAR :
                 !strncmp(p, "prev", 4) ? A_PREV : !strncmp(p, "next", 4) ? A_NEXT : A_NONE;
         int x, y; if (a == A_NONE && (*p == 'm' || *p == 'c' || *p == 'r') && sscanf(p + 1, "%dx%d", &x, &y) == 2) a = A_MOUSE | (*p == 'c' ? A_CLICK : *p == 'r' ? A_RCLICK : 0) | (y & 16383) << 14 | (x & 16383);
+        if (a == A_NONE && *p == 'k' && sscanf(p + 1, "%d", &x) == 1 && x > 0 && x < 256) a = A_TESTKEY | x;   /* k<code>: hold that key */
         if (a != A_NONE) test_keys[ntest++] = a;
         p = strchr(p, ',');
     }
@@ -1264,6 +1410,8 @@ static int test_next(void) {
     static int pass;
     if (test_pos >= ntest || ++pass % 4) return A_NONE;
     int a = test_keys[test_pos++];
+    test_vk = a & A_TESTKEY ? a & 255 : 0;   /* held until the next step */
+    if (a & A_TESTKEY) return A_NONE;
     if (a & A_MOUSE) { int w, h; gsgl_client_size(&w, &h); queue_mouse(a & A_CLICK ? 1 : a & A_RCLICK ? 2 : 0, a & 16383, a >> 14 & 16383, w, h); return A_NONE; }
     return a;
 }

@@ -121,7 +121,8 @@ static int pad_active(const xi_state *x) {
 }
 /* menu.c, when the menu closes: the game's frames did not advance while it was open, so a slot that
    went empty before it would wait out its retry delay after Resume; read every slot again now */
-void pad_menu_closed(void) { for (int i = 0; i < 4; i++) { retry_at[i] = 0; claimed[i] = was_up[i] = settle[i] = 0; } }   /* misses kept: an empty slot
+static int latch_new;   /* set when the menu closes: pad_vsync holds back what is still held */
+void pad_menu_closed(void) { latch_new = 1; for (int i = 0; i < 4; i++) { retry_at[i] = 0; claimed[i] = was_up[i] = settle[i] = 0; } }   /* misses kept: an empty slot
                                                                                is read once, not 3 times on one frame */
 static int xi_read(DWORD idx, xi_state *x) {
     if (!xi_tried) xi_load();
@@ -347,15 +348,17 @@ static u16 rumble_read(int port) {
 
 typedef struct { u16 buttons; u8 lx, ly, rx, ry; } pad_in;
 
-static const struct { const char *name; u16 bit; } bnames[] = {
+/* rs_up ... rs_right: the right stick pushed all the way (bits above the 16 buttons) */
+enum { S_RSU = 1 << 16, S_RSD = 1 << 17, S_RSL = 1 << 18, S_RSR = 1 << 19 };
+static const struct { const char *name; u32 bit; } bnames[] = {
     { "select", B_SELECT }, { "l3", B_L3 }, { "r3", B_R3 }, { "start", B_START },
     { "up", B_UP }, { "right", B_RIGHT }, { "down", B_DOWN }, { "left", B_LEFT },
     { "l2", B_L2 }, { "r2", B_R2 }, { "l1", B_L1 }, { "r1", B_R1 },
     { "triangle", B_TRIANGLE }, { "circle", B_CIRCLE }, { "x", B_CROSS }, { "cross", B_CROSS },
-    { "square", B_SQUARE },
+    { "square", B_SQUARE }, { "rs_up", S_RSU }, { "rs_down", S_RSD }, { "rs_left", S_RSL }, { "rs_right", S_RSR },
 };
 
-typedef struct { u64 frame; u16 buttons; } script_ev;
+typedef struct { u64 frame; u32 buttons; } script_ev;
 static script_ev scripts[2][4096];
 static int nscripts[2] = { -1, -1 };
 
@@ -367,7 +370,7 @@ static void script_load(int port) {
         char *e; u64 f = strtoull(s, &e, 10);
         if (*e != ':') break;
         s = e + 1;
-        u16 b = 0;
+        u32 b = 0;
         while (*s && *s != ',') {
             const char *t = s; while (*s && *s != '+' && *s != ',') s++;
             size_t n = (size_t)(s - t);
@@ -465,7 +468,11 @@ static int intro_press(int player) {
 static int read_host(int port, pad_in *p) {
     p->buttons = 0; p->lx = p->ly = p->rx = p->ry = 0x80;
     if (nscripts[port] < 0) script_load(port);
-    for (int i = 0; i < nscripts[port]; i++) if (scripts[port][i].frame <= g_frame) p->buttons = scripts[port][i].buttons;
+    u32 sb = 0;
+    for (int i = 0; i < nscripts[port]; i++) if (scripts[port][i].frame <= g_frame) sb = scripts[port][i].buttons;
+    p->buttons = (u16)sb;
+    if (sb & (S_RSU | S_RSD)) p->ry = sb & S_RSU ? 0x00 : 0xff;
+    if (sb & (S_RSL | S_RSR)) p->rx = sb & S_RSL ? 0x00 : 0xff;
     int s = player_slot(port);
     if (port == 1) {
         /* plugged in while the slot is kept (scan_pads): one missed read (a wireless
@@ -481,6 +488,11 @@ static int read_host(int port, pad_in *p) {
                                      B_SQUARE, B_TRIANGLE, B_L1, B_R1, B_L2, B_R2, B_L3, B_R3 };
 #define KB(b) ((g_cfg.keys[b][0] && K(g_cfg.keys[b][0])) || (g_cfg.keys[b][1] && K(g_cfg.keys[b][1])))
         for (int k = 0; k < 16; k++) if (KB(k)) p->buttons |= bit[k];
+        /* an arrow key no control is set to still works as its D-pad direction, so the game's menus work after the
+           arrows were given to other controls; not when that direction was cleared (it has no key on purpose) */
+        static const int arrow[4] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT };
+        for (int k = 0; k < 4; k++)
+            if (K(arrow[k]) && (g_cfg.keys[k][0] || g_cfg.keys[k][1]) && cfg_arrow_free(arrow[k])) p->buttons |= bit[k];
         int l = KB(CFG_LS_LEFT), r = KB(CFG_LS_RIGHT), u = KB(CFG_LS_UP), d = KB(CFG_LS_DOWN);
         if (l || r) p->lx = stick(l, r);
         if (u || d) p->ly = stick(u, d);
@@ -496,7 +508,78 @@ static int read_host(int port, pad_in *p) {
     return 1;
 }
 
+/* every gamepad input as 0..255 (config.h PS_): buttons 0 or 255, triggers as read, stick directions past the
+   dead zone (so a resting stick does not override the keyboard) rescaled to 1..255 from the dead zone's edge */
+static void pad_sources(const xi_state *x, u8 v[PS_N]) {
+    memset(v, 0, PS_N);
+    static const struct { WORD xb; u8 s; } bt[] = {
+        { 0x0001, PS_DUP }, { 0x0002, PS_DDOWN }, { 0x0004, PS_DLEFT }, { 0x0008, PS_DRIGHT },
+        { 0x0010, PS_START }, { 0x0020, PS_BACK }, { 0x0040, PS_LS }, { 0x0080, PS_RS },
+        { 0x0100, PS_LB }, { 0x0200, PS_RB }, { 0x1000, PS_A }, { 0x2000, PS_B }, { 0x4000, PS_X }, { 0x8000, PS_Y },
+    };
+    for (unsigned k = 0; k < sizeof bt / sizeof bt[0]; k++) if (x->g.buttons & bt[k].xb) v[bt[k].s] = 255;
+    v[PS_LT] = x->g.lt; v[PS_RT] = x->g.rt;
+#define DIR(raw, dz, neg, pos) do { int r_ = (raw); if (r_ < -32767) r_ = -32767; \
+        if (r_ > (dz)) v[pos] = (u8)(1 + (r_ - (dz)) * 254 / (32767 - (dz))); \
+        else if (r_ < -(dz)) v[neg] = (u8)(1 + (-r_ - (dz)) * 254 / (32767 - (dz))); } while (0)
+    int dl = dz_left(), dr = dz_right();
+    DIR(x->g.lx, dl, PS_LSL, PS_LSR); DIR(x->g.ly, dl, PS_LSD, PS_LSU);   /* XInput y: up is positive */
+    DIR(x->g.rx, dr, PS_RSL, PS_RSR); DIR(x->g.ry, dr, PS_RSD, PS_RSU);
+#undef DIR
+}
+/* how far an input must go to count as a press of a PS2 button: as the built-in layout (triggers past 30) */
+static int press_threshold(int s) {
+    if (s == PS_LT || s == PS_RT) return 31;
+    if (s >= PS_LSU) return 51;                   /* a stick direction: about 40% of its travel past the dead zone */
+    return 1;
+}
+/* a changed layout (bmx2.ini pad_ or the Remap controller page); the built-in one keeps the code below, so it plays
+   exactly as before */
+static void gamepad_mapped(pad_in *p, const xi_state *xp) {
+    static const u16 bit[16] = { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_START, B_SELECT, B_CROSS, B_CIRCLE,
+                                 B_SQUARE, B_TRIANGLE, B_L1, B_R1, B_L2, B_R2, B_L3, B_R3 };
+    u8 v[PS_N]; pad_sources(xp, v);
+    for (int b = 0; b < 16; b++)
+        for (int k = 0; k < 2; k++) {
+            int s = g_cfg.padmap[b][k];
+            if (s > PS_NONE && s < PS_N && v[s] >= press_threshold(s)) p->buttons |= bit[b];
+        }
+    u8 d[8];   /* stick directions: the strongest input bound to each; only a moved one overrides the keyboard */
+    for (int i = 0; i < 8; i++) {
+        d[i] = 0;
+        for (int k = 0; k < 2; k++) {
+            int s = g_cfg.padmap[CFG_LS_UP + i][k];
+            if (s > PS_NONE && s < PS_N && v[s] > d[i]) d[i] = v[s];
+        }
+    }
+#define AX(neg, pos) (u8)(128 + ((int)(pos) - (int)(neg)) * 128 / 255 > 255 ? 255 : 128 + ((int)(pos) - (int)(neg)) * 128 / 255)
+    if (d[0] || d[1]) p->ly = AX(d[0], d[1]);   /* PS2 y: 0 is up */
+    if (d[2] || d[3]) p->lx = AX(d[2], d[3]);
+    if (d[4] || d[5]) p->ry = AX(d[4], d[5]);
+    if (d[6] || d[7]) p->rx = AX(d[6], d[7]);
+#undef AX
+}
+
+/* menu.c (Remap controller): the gamepad input the players' pads press hardest now, PS_NONE if none. Triggers
+   and sticks count from more than half way, so a resting one is never taken */
+int pad_capture(void) {
+    if (!xi_tried) xi_load();
+    if (!xi_get) return PS_NONE;
+    int slot[2] = { player_slot(0), player_slot(1) }, best = PS_NONE, bv = 0;
+    if (slot[0] < 0 && slot[1] < 0) slot[0] = first_pad(-1);   /* both players on the keyboard: the first pad */
+    for (int i = 0; i < 2; i++) {
+        xi_state x;
+        if (slot[i] < 0 || pad_get((DWORD)slot[i], &x) != 0) continue;
+        u8 v[PS_N]; pad_sources(&x, v);
+        for (int k = 1; k < PS_N; k++) {
+            int need = k == PS_LT || k == PS_RT ? 160 : k >= PS_LSU ? 129 : 1;
+            if (v[k] >= need && v[k] > bv) { bv = v[k]; best = k; }
+        }
+    }
+    return best;
+}
 static void gamepad_in(pad_in *p, const xi_state *xp) {
+    if (!cfg_pad_is_default()) { gamepad_mapped(p, xp); return; }
     const xi_state x = *xp;
     {
         WORD w = x.g.buttons;
@@ -592,11 +675,33 @@ void pad_vsync(void) {
     for (int p = 0; p < 2; p++) {
         pad_in in;
         int plugged = read_host(p, &in);
+        {   /* the menu just closed: buttons and stick axes still held (an input just bound, the Resume press,
+               Select+Start) do not reach the game until each is let go; no wait, no time limit, either player.
+               A frame the player's pad missed (a wireless blip) neither starts nor ends a hold-back, so the held
+               press cannot slip through on the next good read. Scripted players (PAD_SCRIPT tests) are left alone */
+            static u16 lb[2]; static u8 lax[2], lside[2], pend[2];
+            u8 *ax[4] = { &in.lx, &in.ly, &in.rx, &in.ry };
+            int sl = player_slot(p), good = sl < 0 || xs_ok[sl] || misses[sl] >= 3;   /* 3 misses: the pad is gone */
+            if (latch_new) { pend[p] = nscripts[p] <= 0; lb[p] = 0; lax[p] = lside[p] = 0; }
+            if (pend[p]) {   /* capture; until the pad reads, what the keyboard holds is added (so it cannot leak either) */
+                lb[p] |= in.buttons;
+                for (int a = 0; a < 4; a++) if (*ax[a] != 128 && !(lax[p] >> a & 1)) { lax[p] |= 1 << a; if (*ax[a] > 128) lside[p] |= 1 << a; }
+                if (good) pend[p] = 0;
+            }
+            else lb[p] &= in.buttons;
+            in.buttons &= ~lb[p];
+            for (int a = 0; a < 4; a++) if (lax[p] >> a & 1) {
+                int v = *ax[a], side = lside[p] >> a & 1;
+                if (good && (v == 128 || (v > 128) != side)) lax[p] &= ~(1 << a);   /* at rest, or pushed the other way */
+                else *ax[a] = 128;
+            }
+        }
         if (g_log_pad && in.buttons != last[p]) LOG("pad: player %d frame %llu buttons %04x\n", p + 1, (unsigned long long)g_frame, in.buttons);
         if (plugged != was[p] && (p || g_log_pad)) LOG("pad: player %d pad %s at frame %llu\n", p + 1, plugged ? "plugged in" : "unplugged", (unsigned long long)g_frame);
         last[p] = in.buttons; was[p] = plugged;
         for (int s = 0; s < 4; s++) write_frame(p, s, &in, plugged);
     }
+    latch_new = 0;
     {   /* vibration (bmx2.ini rumble = 0 turns it off) */
         static int hooked; static u64 test_at;
         if (!hooked) {
