@@ -120,6 +120,222 @@ void gs_read_span32(u32 psm, u32 bp, u32 bw, u32 y, u32 n, u32 *out) {
     for (u32 x = 0; x < n; x++) out[x] = *vw(gs_addr32(bp, bw, x, y, z)) & m;
 }
 
+/* Precomputed intra-block byte offsets for 8-bit (16px wide) and 4-bit (32px wide) rows. */
+static u8 off8_tab[4][4][16];
+static u8 off4_tab[4][4][32];
+static int swz_init;
+static void init_swz_tabs(void) {
+    if (swz_init) return;
+    for (u32 col = 0; col < 4; col++)
+        for (u32 r = 0; r < 4; r++) {
+            u32 xr = (((r >> 1) ^ col) & 1) << 2;
+            for (u32 x = 0; x < 16; x++) {
+                u32 w = col32[r & 1][(x & 7) ^ xr];
+                off8_tab[col][r][x] = (u8)(col * 64 + w * 4 + (r >> 1) + ((x >> 3) & 1) * 2);
+            }
+            for (u32 x = 0; x < 32; x++) {
+                u32 w = col32[r & 1][(x & 7) ^ xr];
+                off4_tab[col][r][x] = (u8)(col * 64 + w * 4 + ((x >> 3) & 3));
+            }
+        }
+    swz_init = 1;
+}
+
+void gs_write_span8(u32 psm, u32 bp, u32 bw, u32 x0, u32 y, u32 n, const u8 *v) {
+    u32 i = 0;
+    if (psm == PSMT8) {
+        init_swz_tabs();
+        u32 ppr = bw1(bw) >> 1; if (!ppr) ppr = 1;
+        u32 page_row = (y >> 6) * ppr;
+        const u8 *brow = blk32[(y >> 4) & 3];
+        const u8 *off = off8_tab[(y >> 2) & 3][y & 3];
+        while (i < n) {
+            u32 x = (x0 + i) & 2047;
+            u32 blk = bp + (page_row + (x >> 7)) * 32 + brow[(x >> 4) & 7];
+            u8 *base = gs_vram + ((blk * 256) & 0x3fffffu);
+            u32 k = x & 15, run = 16 - k;
+            if (run > n - i) run = n - i;
+            for (u32 j = 0; j < run; j++) base[off[k + j]] = v[i + j];
+            i += run;
+        }
+        return;
+    }
+    if (psm == PSMT8H) {
+        u32 page_row = (y >> 5) * bw1(bw);
+        const u8 *brow = blk32[(y >> 3) & 3];
+        const u8 *col = col32[y & 1];
+        u32 yoff = ((y >> 1) & 3) * 64 + 3;
+        while (i < n) {
+            u32 x = (x0 + i) & 2047;
+            u32 blk = bp + (page_row + (x >> 6)) * 32 + brow[(x >> 3) & 7];
+            u8 *base = gs_vram + ((blk * 256) & 0x3fffffu) + yoff;
+            u32 k = x & 7, run = 8 - k;
+            if (run > n - i) run = n - i;
+            for (u32 j = 0; j < run; j++) base[col[k + j] * 4] = v[i + j];
+            i += run;
+        }
+        return;
+    }
+    for (; i < n; i++) gs_write_pixel(psm, bp, bw, (x0 + i) & 2047, y, v[i]);
+}
+
+/* n_px pixels (must be even) from packed 4bpp bytes p (low nibble = even pixel, high = odd). */
+void gs_write_span4_packed(u32 psm, u32 bp, u32 bw, u32 x0, u32 y, u32 n_px, const u8 *p) {
+    u32 i = 0;
+    if (psm == PSMT4) {
+        init_swz_tabs();
+        u32 ppr = bw1(bw) >> 1; if (!ppr) ppr = 1;
+        u32 page_row = (y >> 7) * ppr;
+        const u8 *brow = blk16[(y >> 4) & 7];
+        u32 r = y & 3, shift = (r >> 1) * 4;
+        u8 keep = shift ? 0x0f : 0xf0;
+        const u8 *off = off4_tab[(y >> 2) & 3][r];
+        while (i < n_px) {
+            u32 x = (x0 + i) & 2047;
+            u32 blk = bp + (page_row + (x >> 7)) * 32 + brow[(x >> 5) & 3];
+            u8 *base = gs_vram + ((blk * 256) & 0x3fffffu);
+            u32 k = x & 31, run = 32 - k;
+            if (run > n_px - i) run = n_px - i;
+            u32 j = 0;
+            if (i & 1) {
+                u8 *d = base + off[k + j];
+                *d = (u8)((*d & keep) | ((p[i >> 1] >> 4) << shift));
+                i++; j++;
+            }
+            for (; j + 1 < run; j += 2) {
+                u8 b = p[i >> 1];
+                u8 *d0 = base + off[k + j];
+                u8 *d1 = base + off[k + j + 1];
+                *d0 = (u8)((*d0 & keep) | ((b & 15) << shift));
+                *d1 = (u8)((*d1 & keep) | ((b >> 4) << shift));
+                i += 2;
+            }
+            if (j < run) {
+                u8 *d = base + off[k + j];
+                *d = (u8)((*d & keep) | ((p[i >> 1] & 15) << shift));
+                i++;
+            }
+        }
+        return;
+    }
+    if (psm == PSMT4HL || psm == PSMT4HH) {
+        u32 page_row = (y >> 5) * bw1(bw);
+        const u8 *brow = blk32[(y >> 3) & 3];
+        const u8 *col = col32[y & 1];
+        u32 yoff = ((y >> 1) & 3) * 64 + 3;
+        u32 shift = psm == PSMT4HH ? 4 : 0;
+        u8 keep = psm == PSMT4HH ? 0x0f : 0xf0;
+        while (i < n_px) {
+            u32 x = (x0 + i) & 2047;
+            u32 blk = bp + (page_row + (x >> 6)) * 32 + brow[(x >> 3) & 7];
+            u8 *base = gs_vram + ((blk * 256) & 0x3fffffu) + yoff;
+            u32 k = x & 7, run = 8 - k;
+            if (run > n_px - i) run = n_px - i;
+            for (u32 j = 0; j < run; j++, i++) {
+                u8 v = (i & 1) ? (u8)(p[i >> 1] >> 4) : (u8)(p[i >> 1] & 15);
+                u8 *d = base + col[k + j] * 4;
+                *d = (u8)((*d & keep) | (v << shift));
+            }
+        }
+        return;
+    }
+    for (; i < n_px; i++) {
+        u8 v = (i & 1) ? (u8)(p[i >> 1] >> 4) : (u8)(p[i >> 1] & 15);
+        gs_write_pixel(psm, bp, bw, (x0 + i) & 2047, y, v);
+    }
+}
+
+void gs_write_span16(u32 psm, u32 bp, u32 bw, u32 x0, u32 y, u32 n, const u8 *p) {
+    int s = (psm == PSMCT16S || psm == PSMZ16S);
+    int z = (psm == PSMZ16 || psm == PSMZ16S) ? 24 : 0;
+    u32 page_row = (y >> 6) * bw1(bw);
+    const u8 *brow = (s ? blk16s : blk16)[(y >> 3) & 7];
+    const u8 *col = col16[y & 1];
+    u32 yoff = ((y >> 1) & 3) * 32;
+    u32 i = 0;
+    while (i < n) {
+        u32 x = (x0 + i) & 2047;
+        u32 blk = bp + (page_row + (x >> 6)) * 32 + (brow[(x >> 4) & 3] ^ z);
+        u16 *base = vh((blk * 128 + yoff) & 0x1fffffu);
+        u32 k = x & 15, run = 16 - k;
+        if (run > n - i) run = n - i;
+        for (u32 j = 0; j < run; j++) {
+            u16 v; memcpy(&v, p + (i + j) * 2, 2);
+            base[col[k + j]] = v;
+        }
+        i += run;
+    }
+}
+
+void gs_read_span16(u32 psm, u32 bp, u32 bw, u32 y, u32 n, u16 *out) {
+    int s = (psm == PSMCT16S || psm == PSMZ16S);
+    int z = (psm == PSMZ16 || psm == PSMZ16S) ? 24 : 0;
+    u32 page_row = (y >> 6) * bw1(bw);
+    const u8 *brow = (s ? blk16s : blk16)[(y >> 3) & 7];
+    const u8 *col = col16[y & 1];
+    u32 yoff = ((y >> 1) & 3) * 32;
+    u32 x = 0;
+    while (x < n) {
+        u32 blk = bp + (page_row + (x >> 6)) * 32 + (brow[(x >> 4) & 3] ^ z);
+        const u16 *base = vh((blk * 128 + yoff) & 0x1fffffu);
+        u32 run = 16; if (run > n - x) run = n - x;
+        for (u32 j = 0; j < run; j++) out[x + j] = base[col[j]];
+        x += run;
+    }
+}
+
+void gs_read_pal_row(u32 psm, u32 bp, u32 bw, u32 y, u32 n, const u32 *lut, u32 *out) {
+    u32 x = 0;
+    if (psm == PSMT8) {
+        init_swz_tabs();
+        u32 ppr = bw1(bw) >> 1; if (!ppr) ppr = 1;
+        u32 page_row = (y >> 6) * ppr;
+        const u8 *brow = blk32[(y >> 4) & 3];
+        const u8 *off = off8_tab[(y >> 2) & 3][y & 3];
+        while (x < n) {
+            u32 blk = bp + (page_row + (x >> 7)) * 32 + brow[(x >> 4) & 7];
+            const u8 *base = gs_vram + ((blk * 256) & 0x3fffffu);
+            u32 run = 16; if (run > n - x) run = n - x;
+            for (u32 j = 0; j < run; j++) out[x + j] = lut[base[off[j]]];
+            x += run;
+        }
+        return;
+    }
+    if (psm == PSMT4) {
+        init_swz_tabs();
+        u32 ppr = bw1(bw) >> 1; if (!ppr) ppr = 1;
+        u32 page_row = (y >> 7) * ppr;
+        const u8 *brow = blk16[(y >> 4) & 7];
+        u32 r = y & 3, shift = (r >> 1) * 4;
+        const u8 *off = off4_tab[(y >> 2) & 3][r];
+        while (x < n) {
+            u32 blk = bp + (page_row + (x >> 7)) * 32 + brow[(x >> 5) & 3];
+            const u8 *base = gs_vram + ((blk * 256) & 0x3fffffu);
+            u32 run = 32; if (run > n - x) run = n - x;
+            for (u32 j = 0; j < run; j++) out[x + j] = lut[(base[off[j]] >> shift) & 15];
+            x += run;
+        }
+        return;
+    }
+    if (psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH) {
+        u32 page_row = (y >> 5) * bw1(bw);
+        const u8 *brow = blk32[(y >> 3) & 3];
+        const u8 *col = col32[y & 1];
+        u32 yoff = ((y >> 1) & 3) * 64 + 3;
+        u32 shift = psm == PSMT4HH ? 4 : 0;
+        u8 mask = psm == PSMT8H ? 0xff : 0x0f;
+        while (x < n) {
+            u32 blk = bp + (page_row + (x >> 6)) * 32 + brow[(x >> 3) & 7];
+            const u8 *base = gs_vram + ((blk * 256) & 0x3fffffu) + yoff;
+            u32 run = 8; if (run > n - x) run = n - x;
+            for (u32 j = 0; j < run; j++) out[x + j] = lut[(base[col[j] * 4] >> shift) & mask];
+            x += run;
+        }
+        return;
+    }
+    for (; x < n; x++) out[x] = lut[gs_read_pixel(psm, bp, bw, x, y) & 255];
+}
+
 int gs_psm_bpp(u32 psm) {
     switch (psm) {
     case PSMCT32: case PSMZ32: case PSMCT24: case PSMZ24: case PSMT8H: case PSMT4HL: case PSMT4HH: return 32;

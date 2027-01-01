@@ -1377,7 +1377,7 @@ typedef struct {
 static const tcache *tex_film;       /* the entry texture_from_memory returned last, when it has a film */
 static u64 n_film_draws;             /* batches drawn from a film (the exit log) */
 static tcache tc[NTC];
-static u64 tc_clock, n_decodes, tc_texels;   /* tc_texels: all cached textures */
+static u64 tc_clock, n_decodes, tc_texels, n_dec_texels;   /* tc_texels: all cached textures; n_dec_texels: texels decoded (GS_FRAME_TIMES lines) */
 
 static void sync_for_texture(u32 b0, u32 b1);
 #define TC_KEY_EQ(e, s) ((e)->tbp == (s)->tbp && (e)->tbw == (s)->tbw && (e)->tpsm == (s)->tpsm && (e)->tw == (s)->tw && \
@@ -1504,7 +1504,7 @@ decode:;
         }
     }
     free(pix);
-    n_decodes++;
+    n_decodes++; n_dec_texels += (u64)w * h;
     tex_film = e->film ? e : NULL;
     return e->tex;
 }
@@ -2225,7 +2225,10 @@ static void ftimes_before_swap(u64 now) {
     double busy = qpc_ms(now - ft_last_swap_end - (g_gst_idle_ticks - ft_idle_at_swap));
     ft_nb++; ft_busy_sum += busy;
     if (busy > 12) ft_busy12++; if (busy > 16) ft_busy16++; if (busy > ft_busy_max) ft_busy_max = busy;
-    if (g_log_frames && busy > 16) LOG("frames: graphics thread busy %.1f ms at frame %llu\n", busy, (unsigned long long)g_frame);
+    static u64 d0, t0, b0, r0;   /* what the frame did: texture decodes (texels), batches, read-backs; the clock, for perf */
+    if (g_log_frames && busy > 16) LOG("frames: graphics thread busy %.1f ms at frame %llu (%llu decodes, %llu k texels, %llu batches, %llu downloads, ends %.4f s)\n", busy, (unsigned long long)g_frame,
+        (unsigned long long)(n_decodes - d0), (unsigned long long)((n_dec_texels - t0) >> 10), (unsigned long long)(n_batches - b0), (unsigned long long)(n_downloads - r0), qpc_ms(now) / 1000.0);
+    d0 = n_decodes; t0 = n_dec_texels; b0 = n_batches; r0 = n_downloads;
 }
 static u64 ft_cyc0, ft_cyc1, ft_cyc_frames, ft_vcyc0, ft_vcyc1, ft_wall0, ft_wall1;   /* graphics thread CPU cycles (QueryThreadCycleTime) from frame 6500 */
 static void ftimes_after_swap(u64 t0, u64 t1) {

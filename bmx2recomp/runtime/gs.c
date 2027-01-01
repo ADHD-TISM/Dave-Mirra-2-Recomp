@@ -144,6 +144,18 @@ void gs_decode_texture(const gs_draw_state *s, u32 *out) {
         }
         return;
     }
+    if (pal) {
+        for (u32 y = 0; y < h; y++) gs_read_pal_row(psm, bp, bw, y, w, lut, out + y * w);
+        return;
+    }
+    if (psm == PSMCT16 || psm == PSMCT16S || psm == PSMZ16 || psm == PSMZ16S) {
+        u16 row[1024];
+        for (u32 y = 0; y < h; y++) {
+            gs_read_span16(psm, bp, bw, y, w, row);
+            for (u32 x = 0; x < w; x++) out[y * w + x] = exp16(row[x], s);
+        }
+        return;
+    }
     for (u32 y = 0; y < h; y++)
         for (u32 x = 0; x < w; x++) {
             u32 v = gs_read_pixel(psm, bp, bw, x, y), c;
@@ -192,6 +204,36 @@ static void xfer_data(const u8 *p, u32 bytes) {
             return;
         }
         for (; i < npx && xfer.active; i++) { u32 v; memcpy(&v, p + 4 * i, 4); xfer_put(v); }
+        return;
+    }
+    if (bpp == 16 && xfer.nbits == 0 && !(bytes & 1)) {
+        u32 npx = bytes / 2, i = 0;
+        while (i < npx && xfer.active) {
+            u32 run = xfer.w - xfer.x; if (run > npx - i) run = npx - i;
+            gs_write_span16(xfer.psm, xfer.bp, xfer.bw, (xfer.sx + xfer.x) & 2047, (xfer.sy + xfer.y) & 2047, run, p + 2 * i);
+            n_xfer_px += run; xfer.x += run; i += run;
+            if (xfer.x >= xfer.w) { xfer.x = 0; if (++xfer.y >= xfer.h) xfer_done(); }
+        }
+        return;
+    }
+    if (bpp == 8 && xfer.nbits == 0) {
+        u32 i = 0;
+        while (i < bytes && xfer.active) {
+            u32 run = xfer.w - xfer.x; if (run > bytes - i) run = bytes - i;
+            gs_write_span8(xfer.psm, xfer.bp, xfer.bw, (xfer.sx + xfer.x) & 2047, (xfer.sy + xfer.y) & 2047, run, p + i);
+            n_xfer_px += run; xfer.x += run; i += run;
+            if (xfer.x >= xfer.w) { xfer.x = 0; if (++xfer.y >= xfer.h) xfer_done(); }
+        }
+        return;
+    }
+    if (bpp == 4 && xfer.nbits == 0 && !(xfer.w & 1) && !(xfer.x & 1)) {
+        u32 npx = bytes * 2, i = 0;
+        while (i < npx && xfer.active) {
+            u32 run = xfer.w - xfer.x; if (run > npx - i) run = npx - i;
+            gs_write_span4_packed(xfer.psm, xfer.bp, xfer.bw, (xfer.sx + xfer.x) & 2047, (xfer.sy + xfer.y) & 2047, run, p + (i >> 1));
+            n_xfer_px += run; xfer.x += run; i += run;
+            if (xfer.x >= xfer.w) { xfer.x = 0; if (++xfer.y >= xfer.h) xfer_done(); }
+        }
         return;
     }
     for (u32 i = 0; i < bytes && xfer.active; i++) {
