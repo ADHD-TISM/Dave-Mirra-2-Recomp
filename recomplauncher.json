@@ -13,28 +13,28 @@
     }
   ],
   "start": {
-    "program": ["Dave Mirra Freestyle BMX 2.exe", "Dave Mirra Freestyle BMX 2"],
-    "args": ["--root", "{data}", "--disc={input:game}", "run"],
+    "program": ["python/Dave Mirra Freestyle BMX 2.exe", "Dave Mirra Freestyle BMX 2"],
+    "args": ["-I", "{install}/bmx2launcher.py", "--root", "{data}", "--disc={input:game}", "run"],
     "opens": "game"
   },
   "prepare": {
-    "program": ["Dave Mirra Freestyle BMX 2.exe", "Dave Mirra Freestyle BMX 2"],
-    "args": ["--root", "{data}", "--disc={input:game}", "prepare"],
+    "program": ["python/Dave Mirra Freestyle BMX 2.exe", "Dave Mirra Freestyle BMX 2"],
+    "args": ["-I", "{install}/bmx2launcher.py", "--root", "{data}", "--disc={input:game}", "prepare"],
     "label": "Translating the game's code from your disc and building it",
     "done": ["{data}/game/SLUS_201.59"],
     "options": [
       {
         "id": "downloads",
         "label": "Download the build tools and the project's source",
-        "note": "From GitHub and python.org, kept in the game's folder: this project's source, the llvm-mingw C compiler, a small Python and SDL3 for gamepads (SDL3.dll, put next to the game) (about 200 MB).",
+        "note": "From GitHub and python.org, kept in the game's folder: this project's source, the llvm-mingw C compiler and SDL3 for gamepads (SDL3.dll, put next to the game) (about 190 MB).",
         "required": true,
         "os": ["windows"],
         "args": ["--accept-downloads"]
       },
       {
         "id": "downloads_linux",
-        "label": "Download the project's source",
-        "note": "From GitHub, kept in the game's folder (a few MB). The game is built with your system's C compiler, Python 3, SDL2 and OpenGL/EGL development files (Debian/Ubuntu: sudo apt install gcc python3 libsdl2-dev libgl-dev libegl-dev).",
+        "label": "Download the project's source and, if needed, a compiler",
+        "note": "From GitHub, kept in the game's folder (a few MB). The game is built with your system's C compiler, Python 3, SDL2 and OpenGL/EGL development files (Debian/Ubuntu: sudo apt install gcc python3 libsdl2-dev libgl-dev libegl-dev). On a system without a C compiler, such as the Steam Deck, a portable one (Zig, from ziglang.org) and SDL2's headers are downloaded too (about 65 MB).",
         "required": true,
         "os": ["linux"],
         "args": ["--accept-downloads"]

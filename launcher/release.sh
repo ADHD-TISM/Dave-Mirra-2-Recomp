@@ -1,13 +1,12 @@
 #!/bin/sh
-# Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX 2.exe" and its
-# _internal folder (the program needs both), chdread.exe (reads CHD images; beside the program, not packed inside
-# it), recomplauncher.json (RecompLauncher installs from it) and THIRD_PARTY_NOTICES.txt (the licences of the code
-# in them) at the top, and DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
-# For Windows, build PyInstaller's bootloader from source first (launcher/build_bootloader.sh) and pass
-# PYI_SRC=<its source tree>: virus scanners flag the prebuilt one less often then.
+# Pack a release: DaveMirraFreestyleBMX2-<version>-Windows-x64.zip (launcher/mkrelease.py: the signed embeddable
+# Python runs bmx2launcher.py; with chdread.exe, recomplauncher.json and THIRD_PARTY_NOTICES.txt) and
+# DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz (see the end).
+# For Windows pass the pinned embeddable Python: PY_EMBED_ZIP=<python-3.12.8-embed-amd64.zip from python.org> or
+# PY_EMBED_DIR=<that zip unpacked, with python-version.txt> (mkrelease.py checks every file).
 # Attach both to the GitHub release.
 # usage: sh launcher/release.sh v1.2.3 [out folder]      (out folder: launcher/dist)
-# Needs what build_exe.sh needs.
+# Needs what build_exe.sh needs for chdread.exe (clang for Windows).
 set -e
 V=${1:?usage: sh launcher/release.sh <version, like v1.2.3> [out folder]}
 # the packed program only takes a version of this form (release_tag and version_tuple in bmx2launcher.py)
@@ -32,27 +31,13 @@ OUT=${2:-$(dirname -- "$0")/dist}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"
+TOOLS_ONLY=1 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"     # chdread.exe and THIRD_PARTY_NOTICES.txt
+if [ -n "$PY_EMBED_ZIP" ]; then PYOPT=--python-zip; PYPATH=$PY_EMBED_ZIP
+elif [ -n "$PY_EMBED_DIR" ]; then PYOPT=--python-dir; PYPATH=$PY_EMBED_DIR
+else echo "set PY_EMBED_ZIP or PY_EMBED_DIR (the pinned embeddable Python)" >&2; exit 2; fi
+MKRELEASE_WORKTREE=$([ "$TRY_RELEASE" = 1 ] && echo 1 || echo 0) ${PYTHON:-python} -I "$HERE/mkrelease.py" "$V" "$OUT" "$OUT/chdread.exe" "$OUT/THIRD_PARTY_NOTICES.txt" "$PYOPT" "$PYPATH"
 ZIP="$OUT/DaveMirraFreestyleBMX2-$V-Windows-x64.zip"
-${PYTHON:-python} -c '
-import os, sys, zipfile
-out, internal, files = sys.argv[1], sys.argv[2], sys.argv[3:]
-with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
-    for f in files:
-        z.write(f, os.path.basename(f))
-    n = 0
-    for r, ds, fs in os.walk(internal):
-        ds.sort()
-        for f in sorted(fs):
-            p = os.path.join(r, f)
-            z.write(p, "_internal/" + os.path.relpath(p, internal).replace(os.sep, "/"))
-            n += 1
-if not n:
-    os.remove(out + ".tmp")
-    sys.exit("%s is empty" % internal)
-os.replace(out + ".tmp", out)
-' "$ZIP" "$OUT/_internal" "$OUT/Dave Mirra Freestyle BMX 2.exe" "$OUT/chdread.exe" "$HERE/../recomplauncher.json" "$OUT/THIRD_PARTY_NOTICES.txt" "$HERE/../LICENSE"
-echo "packed $ZIP"
+[ -f "$ZIP" ] || { echo "mkrelease.py made no $ZIP" >&2; exit 2; }
 # Linux: DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz with the program "Dave Mirra Freestyle BMX 2"
 # (linux_program.sh: runs bmx2launcher.py with the system's Python 3), bmx2launcher.py, release_tag.txt (the pinned
 # project version), recomplauncher.json and the project's LICENSE. No binaries: the game and chdread are built

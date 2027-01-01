@@ -8,7 +8,8 @@ You need your own copy of the game (SLUS-20159, USA, version 1.00) as a
 generators) and SDL3 (SDL3.dll, for gamepads, copied next to the game) are downloaded into tools/, only
 with --accept-downloads; on Linux the
 system's compiler, Python 3, SDL2 and OpenGL/EGL development files are used (nothing
-but the project is downloaded). Nothing is written outside the root folder.
+but the project is downloaded); a Linux system without a compiler (the Steam Deck) gets a
+portable one (Zig) and SDL2's headers in tools/zig, with --accept-downloads. Nothing is written outside the root folder.
 
     Dave Mirra Freestyle BMX 2.exe --root DIR --disc=FILE prepare --accept-downloads
                                                download the tools, build the game (RecompLauncher's setup step)
@@ -40,6 +41,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -52,7 +54,7 @@ from concurrent.futures import ThreadPoolExecutor
 # The project's online home (GitHub "owner/name"). Empty while it is not published:
 # the launcher then uses the bmx2recomp folder next to it and Update says so.
 REPO = "ADHD-TISM/Dave-Mirra-2-Recomp"
-LAUNCHER_VERSION = "22"
+LAUNCHER_VERSION = "23"
 
 GAME_NAME = "Dave Mirra Freestyle BMX 2"
 GAME_SERIAL = "SLUS-20159"
@@ -75,6 +77,27 @@ SDL_NAME = "SDL3-3.4.20-win32-x64"
 SDL_URL = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/%s.zip" % SDL_NAME
 SDL_SHA256 = "368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752"
 SDL_DLL = "SDL3.dll"
+# Linux without a compiler (the Steam Deck's SteamOS has none, no headers and a read-only system): Zig's bundled clang
+# with its own C library headers, and SDL2's headers, which also hold OpenGL's and EGL's. The libraries are the
+# system's. Both pinned and checked; the same as the PS1 launcher.
+ZIG_NAME = "zig-x86_64-linux-0.17.1"
+ZIG_URL = "https://ziglang.org/download/0.17.1/%s.tar.xz" % ZIG_NAME
+ZIG_SHA256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+SDL2_NAME = "SDL2-2.30.9"
+SDL2_URL = "https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/%s.tar.gz" % SDL2_NAME
+SDL2_SHA256 = "24b574f71c87a763f50704bbb630cbe38298d544a1f890f099a4696b1d6beba4"
+ZIG_MARK = "%s %s" % (ZIG_NAME, SDL2_NAME)
+# tools/zig/cc: Zig as an ordinary compiler command. glibc 2.31 on; Zig makes __DATE__ an error unless told not to;
+# its caches stay in tools/zig, not in the home folder.
+ZIG_CC = """#!/bin/sh
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export ZIG_GLOBAL_CACHE_DIR="$here/cache" ZIG_LOCAL_CACHE_DIR="$here/cache"
+exec "$here/zig" cc -target x86_64-linux-gnu.2.31 -Wno-date-time -I "$here/sdl2/include" "$@"
+"""
+ZIG_HEADERS = {"GL/gl.h": '#define NO_SDL_GLEXT\n#include "../SDL_opengl.h"\n',
+               "EGL/egl.h": '#define SDL_USE_BUILTIN_OPENGL_DEFINITIONS\n#include "../SDL_egl.h"\n',
+               "EGL/eglext.h": '#include "egl.h"\n'}
+LIB_DIRS = ("/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib")
 
 FROZEN = bool(getattr(sys, "frozen", False))
 WIN = os.name == "nt"
@@ -92,11 +115,26 @@ def _one_folder():
 
 
 ONE_FOLDER = _one_folder()
+
+
+def packed_dir():
+    """Where a release keeps the files packed with the launcher (release_tag.txt): PyInstaller's folder, or beside this
+    file in a Windows release that runs it with its own Python (launcher/mkrelease.py)."""
+    return getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+
+
+def _release_runner():
+    """True for a Windows release that runs this file with its own Python (the signed embeddable Python, its pythonw.exe
+    named after the game: launcher/mkrelease.py), which has release_tag.txt beside this file. Like a one-folder program,
+    it is the very process RecompLauncher starts and its Close Game ends."""
+    return WIN and not FROZEN and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_tag.txt"))
+
+
+RUNNER = _release_runner()
 NO_WINDOW = 0x08000000 if WIN else 0        # Popen creationflags (Windows only)
 KEEP_LOGS = 10                               # game logs kept in the game folder: bmx2.log and bmx2.1.log .. bmx2.9.log
 EXE_FILE = "bmx2.exe" if WIN else "bmx2"
-# Linux builds with the system's compiler, Python 3, SDL2 and OpenGL/EGL headers: nothing is downloaded but the
-# project. This is what to install when they are missing (the last line of a failed setup step).
+# Linux builds with the system's compiler, Python 3, SDL2 and OpenGL/EGL headers (without a compiler: ZIG_NAME). This is what to install when they are missing (the last line of a failed setup step).
 LINUX_PACKAGES = ("Debian/Ubuntu: sudo apt install gcc python3 libsdl2-dev libgl-dev libegl-dev; "
                   "Fedora: sudo dnf install gcc python3 SDL2-devel mesa-libGL-devel mesa-libEGL-devel; "
                   "Arch: sudo pacman -S gcc python sdl2 mesa")
@@ -144,6 +182,7 @@ class Paths:
         self.obj = os.path.join(self.work, "obj")
         self.llvm = os.path.join(self.tools, "llvm-mingw")
         self.pydir = os.path.join(self.tools, "python")
+        self.zigdir = os.path.join(self.tools, "zig")
         self.sdldir = os.path.join(self.tools, "sdl3")
         self.discdir = os.path.join(self.root, "Dave Mirra 2")     # where people put their game
         self.game = os.path.join(self.root, "game")
@@ -154,17 +193,30 @@ class Paths:
     @property
     def clang(self):
         """The C compiler. Windows: BMX2_CLANG (a developer's own llvm-mingw clang) or the downloaded one.
-        Linux: BMX2_CC, else the system's cc, gcc or clang ("" when there is none)."""
+        Linux: BMX2_CC, else the system's cc, gcc or clang, else the downloaded Zig ("" when there is none)."""
         if not WIN:
-            cc = os.environ.get("BMX2_CC")
-            return cc if cc else next((shutil.which(c) for c in ("cc", "gcc", "clang") if shutil.which(c)), "")
+            zig = os.path.join(self.zigdir, "cc")
+            return (os.environ.get("BMX2_CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+                    or (zig if os.path.isfile(zig) else ""))
         return os.environ.get("BMX2_CLANG") or os.path.join(self.llvm, "bin", "x86_64-w64-mingw32-clang.exe")
+
+    @property
+    def portable(self):
+        """Linux: the downloaded compiler is used, with its SDL2, OpenGL and EGL headers."""
+        return not WIN and self.clang == os.path.join(self.zigdir, "cc")
 
     @property
     def tool_python(self):
         if not WIN:      # the system's Python 3 (a packaged launcher carries no Python of its own there)
             return (shutil.which("python3") or "") if FROZEN else sys.executable
-        return os.path.join(self.pydir, "python.exe") if FROZEN else sys.executable
+        if FROZEN:
+            return os.path.join(self.pydir, "python.exe")
+        exe = sys.executable
+        if os.path.basename(exe).lower() != "python.exe":   # pythonw.exe, renamed in a release: the console one
+            con = os.path.join(os.path.dirname(exe), "python.exe")   # beside it runs the code translator
+            if os.path.isfile(con):
+                return con
+        return exe
 
 
 class Config:
@@ -442,6 +494,8 @@ def compiler_id(P):
             return "own %d %d" % (st.st_size, st.st_mtime_ns)
         except OSError:
             return "own missing"
+    if P.portable:     # by its pins: SDL2's headers come with it
+        return ZIG_MARK
     if not WIN:
         try:
             r = subprocess.run([P.clang, "--version"], capture_output=True, text=True, errors="replace")
@@ -487,7 +541,7 @@ def linux_missing(P):
         miss.append("a C compiler (gcc or clang)")
     if not P.tool_python:
         miss.append("Python 3")
-    cflags = sdl2_flags("cflags")
+    cflags = [] if P.portable else sdl2_flags("cflags")
     if cflags is None:
         miss.append("SDL2's development files")
     elif cc:
@@ -499,11 +553,10 @@ def linux_missing(P):
         except OSError:
             bad = True
         if not bad:     # the headers can be there without the libraries to link (libGL.so, libEGL.so)
-            tmpdir = tempfile.mkdtemp(prefix="bmx2-linktest-")
+            tmpdir = tempfile.mkdtemp(prefix="bmx2-linktest-", dir=P.root if os.path.isdir(P.root) else None)   # in the root folder (Codex)
             exe = os.path.join(tmpdir, "t")
             try:
-                r = subprocess.run([cc, "-x", "c", "-", "-o", exe] + cflags + (sdl2_flags("libs") or ["-lSDL2"])
-                                   + ["-lGL", "-lEGL"], input=src + "int main(void) { return 0; }\n",
+                r = subprocess.run([cc, "-x", "c", "-", "-o", exe] + cflags + link_args(P), input=src + "int main(void) { return 0; }\n",
                                    capture_output=True, text=True)
                 bad = r.returncode != 0
             except OSError:
@@ -511,14 +564,15 @@ def linux_missing(P):
             finally:
                 shutil.rmtree(tmpdir, ignore_errors=True)
         if bad:
-            miss.append("the OpenGL and EGL development files")
+            miss.append("the SDL2, OpenGL and EGL libraries" if P.portable else "the OpenGL and EGL development files")
     _linux_missing[cc] = miss
     return miss
 
 
 def compiler_current(P):
     if not WIN:
-        return not linux_missing(P)
+        # the marker first: a stale or unmarked tools/zig/cc is not run to probe it (Codex)
+        return (not P.portable or _tool_current(P.zigdir, P.clang, "zig", ZIG_MARK)) and not linux_missing(P)
     if os.environ.get("BMX2_CLANG"):        # a developer's own compiler: theirs to keep current
         return os.path.isfile(P.clang)
     return _tool_current(P.llvm, P.clang, "llvm", LLVM_NAME)
@@ -534,8 +588,56 @@ def toolchain_ok(P):
     return compiler_current(P) and python_current(P)
 
 
+def _unpack_tar(tpath, dest, only):
+    """Unpack the members under only from a .tar.xz or .tar.gz with Python's own safety filter."""
+    if not hasattr(tarfile, "data_filter"):
+        raise Fail("This Python is too old to unpack the compiler safely. " + LINUX_PACKAGES)
+    try:
+        with tarfile.open(tpath) as t:
+            t.extractall(dest, [m for m in t if m.name.startswith(only)], filter="data")
+    except (tarfile.TarError, EOFError, zlib.error):
+        raise Fail("the download is damaged; try again")
+
+
+def install_zig(P, log):
+    """Linux without a compiler: Zig and SDL2's headers into tools/zig, in one step."""
+    tmp = P.zigdir + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    zips = []
+    for url, sha, only, what in ((ZIG_URL, ZIG_SHA256, ZIG_NAME + "/", "a portable C compiler (Zig, about 57 MB)"),
+                                 (SDL2_URL, SDL2_SHA256, SDL2_NAME + "/include/", "SDL2's header files (about 8 MB)")):
+        z = os.path.join(P.dl, url.rsplit("/", 1)[1])
+        if not (os.path.isfile(z) and sha256_file(z) == sha):
+            log("downloading " + what)
+            fetch(url, z, log, sha, "compiler" if url == ZIG_URL else "SDL2 headers")
+        log("unpacking " + os.path.basename(z))
+        _unpack_tar(z, tmp, only)
+        zips.append(z)
+    new = os.path.join(tmp, ZIG_NAME)
+    os.rename(os.path.join(tmp, SDL2_NAME), os.path.join(new, "sdl2"))
+    for name, text in ZIG_HEADERS.items():
+        h = os.path.join(new, "sdl2", "include", *name.split("/"))
+        os.makedirs(os.path.dirname(h), exist_ok=True)
+        with open(h, "w") as f:
+            f.write(text)
+    with open(os.path.join(new, "cc"), "w", newline="\n") as f:
+        f.write(ZIG_CC)
+    os.chmod(os.path.join(new, "cc"), 0o755)
+    _mark_tool(new, ZIG_MARK)
+    replace_dir(new, P.zigdir)
+    shutil.rmtree(tmp, ignore_errors=True)
+    for z in zips:
+        os.remove(z)
+
+
 def install_toolchain(P, log):
-    if not WIN:     # nothing to download: the system's packages
+    if not WIN:     # the system's packages; without a compiler, the portable one
+        # only a missing or outdated Zig is downloaded again: a failed probe (say no libGL) is reported below (Codex)
+        if not P.clang or (P.portable and not _tool_current(P.zigdir, P.clang, "zig", ZIG_MARK)):
+            log("no C compiler on this system")
+            install_zig(P, log)
+            _linux_missing.clear()     # a check made with the replaced compiler says nothing about this one
         miss = linux_missing(P)
         if miss:
             raise Fail("Missing: %s. Install them, then run the setup again. %s" % (", ".join(miss), LINUX_PACKAGES))
@@ -648,11 +750,11 @@ def fetch_project_zip(P, tag, log):
 def release_tag():
     """The project version a packaged release was made with (launcher/release.sh packs it in), or None. The Linux
     release runs this file from source: its program (launcher/linux_program.sh) passes BMX2_RELEASE_TAG."""
-    if not FROZEN:      # run from source: the project is whatever is installed or downloaded
+    if not FROZEN and not RUNNER:      # run from source: the project is whatever is installed or downloaded
         tag = os.environ.get("BMX2_RELEASE_TAG", "").strip()
         return tag if tag and version_tuple(tag) and tag.startswith("v") else None
     try:
-        with open(os.path.join(getattr(sys, "_MEIPASS", ""), "release_tag.txt"), encoding="ascii") as f:
+        with open(os.path.join(packed_dir(), "release_tag.txt"), encoding="ascii") as f:
             tag = f.read().strip()
         return tag if version_tuple(tag) and tag.startswith("v") else None
     except (OSError, ValueError):
@@ -705,6 +807,9 @@ def update_launcher(P, C, log):
         raise Fail("The project is not published online yet, so there is no newer launcher to get.")
     if FROZEN:
         raise Fail("This is the packaged launcher: download the new launcher from the project's releases page.")
+    if RUNNER:    # a release's own copy: RecompLauncher (or a new release zip) brings the next one with its Python
+        raise Fail("This launcher came with a release: RecompLauncher updates it, or download the new one from the "
+                   "project's releases page.")
     tag = latest_tag(log, strict=True)
     z = fetch_project_zip(P, tag, log)
     try:
@@ -1209,7 +1314,7 @@ def _flags(P, src):
     if os.path.dirname(src) == os.path.join(P.project, "runtime"):
         f += ["-Wall", "-Wno-unused-but-set-variable", "-Wno-unused-function"]
         if not WIN:
-            f += ["-Wno-misleading-indentation"] + (sdl2_flags("cflags") or [])   # as build.sh
+            f += ["-Wno-misleading-indentation"] + ([] if P.portable else sdl2_flags("cflags") or [])   # as build.sh
     else:
         f += ["-w"]
     if os.path.basename(src) == "rl_achievements_all.c":    # the include paths build.sh gives it
@@ -1223,8 +1328,11 @@ def _flags(P, src):
 LINK = ["-static", "-Wl,--stack,67108864", "-lwinmm", "-lgdi32", "-luser32", "-lopengl32", "-ld3d11", "-ldxgi", "-ldxguid"]
 
 
-def link_args():
+def link_args(P):
     """The link options: Windows' LINK, or on Linux SDL2, OpenGL and EGL (as build.sh)."""
+    if P.portable:     # the libraries by exact name: a system without development files has no libGL.so
+        return (["-L" + d for d in LIB_DIRS if os.path.isdir(d)] + ["-l:libSDL2-2.0.so.0", "-l:libGL.so.1",
+                "-l:libEGL.so.1", "-lm", "-lpthread", "-Wl,--allow-shlib-undefined"])
     return LINK if WIN else (sdl2_flags("libs") or ["-lSDL2"]) + ["-lGL", "-lEGL", "-lm", "-lpthread"]
 
 
@@ -1263,7 +1371,7 @@ def build_key(P):
              if not os.path.isabs(a)]
     flags += [a for a in _flags(P, os.path.join(P.project, "third_party", "rl_achievements_all.c"))   # its -D/-I too
               if not os.path.isabs(a)]
-    h.update(repr((link_args(), compiler_id(P), flags, RES_ARGS)).encode())   # the compile, icon and link recipe, the compiler
+    h.update(repr((link_args(P), compiler_id(P), flags, RES_ARGS)).encode())   # the compile, icon and link recipe, the compiler
     for p in hdr + src + _resources(P):
         h.update(os.path.basename(p).encode())
         h.update(source_bytes(p))
@@ -1376,7 +1484,7 @@ def compile_game(P, C, log, progress=None):
     log("linking")
     os.makedirs(P.game, exist_ok=True)
     tmp = P.exe + ".new"
-    run([P.clang] + objs + ["-o", tmp] + link_args(), log, cwd=P.root, env=env)
+    run([P.clang] + objs + ["-o", tmp] + link_args(P), log, cwd=P.root, env=env)
     if not os.path.isfile(P.ini):
         with open(P.ini, "w", encoding="utf-8", newline="\n") as f:
             f.write(default_ini_text())
@@ -1692,7 +1800,7 @@ def play(P, C, log, wait=False, extra=()):
         how = {"creationflags": NO_WINDOW} if WIN else {"preexec_fn": _end_with_parent()} if wait else {}
         # one-folder, with a game that can watch this process (built from v0.2.5 source or newer): it closes itself
         # when this process ends (gs_gl.c gsgl_watch_program). An older game keeps the job below instead.
-        watched = wait and ONE_FOLDER and bool(C.get("build_watch"))
+        watched = wait and (ONE_FOLDER or RUNNER) and bool(C.get("build_watch"))
         # the version the game shows (window title, pause menu): the project tag this build was made from
         # (compile_game records it; an update that is not built yet does not change it). A build from before
         # this was recorded shows "development build" until the next build.
@@ -1941,8 +2049,8 @@ def prepare(P, C, accept, log, android=False):
     disc = C.get("disc")
     if not disc:
         raise DiscFail("prepare: no disc image given (--disc=FILE)")
-    if not WIN and not toolchain_ok(P):
-        install_toolchain(P, log)    # nothing to download on Linux: says which system packages are missing
+    if not WIN and P.clang and not P.portable and not toolchain_ok(P):
+        install_toolchain(P, log)    # the system's compiler, nothing to download: says which packages are missing
     if not (toolchain_ok(P) and project_ok(P)) and not accept:
         print("the build tools and the project are not downloaded yet, and --accept-downloads was not given",
               flush=True)
@@ -2080,6 +2188,11 @@ def attach_std_streams():
     it a pipe or a file for them (RecompLauncher reads the setup step's progress lines that way), write there;
     otherwise, as when it is started by a double click, what it prints goes nowhere."""
     if sys.stdout is not None:
+        # run by a Python (a release's own: pythonw.exe into a pipe) whose streams are in Windows' code page, where a
+        # path with other letters raises an error. RecompLauncher reads UTF-8.
+        for st in (sys.stdout, sys.stderr):
+            if st is not None and hasattr(st, "reconfigure"):
+                st.reconfigure(encoding="utf-8", errors="replace")
         return
     streams = []
     try:
@@ -2097,7 +2210,7 @@ def attach_std_streams():
         streams = []
     out = streams[0] if streams else None
     err = streams[1] if len(streams) > 1 else None
-    sink = None if (out and err) else open(os.devnull, "w")
+    sink = None if (out and err) else open(os.devnull, "w", encoding="utf-8", errors="replace")
     sys.stdout = out or err or sink
     sys.stderr = err or out or sink
 
@@ -2128,6 +2241,10 @@ COMMANDS = {"status", "prepare", "download", "update", "build", "play", "run", "
 
 def main(argv):
     attach_std_streams()
+    # recomplauncher.json starts the Windows release's Python with "-I {install}/bmx2launcher.py" first; the same file
+    # starts the Linux program, which gets those two words too and leaves them out here
+    if argv[:1] == ["-I"] and len(argv) > 1 and os.path.basename(argv[1]).lower() == "bmx2launcher.py":
+        argv = argv[2:]
     if any(a in COMMANDS for a in argv):
         return cli(argv)
     # no command (a double click, or RecompLauncher with Easy Setup skipped): start the game when it is built
@@ -2148,9 +2265,10 @@ def main(argv):
             message = ("The game is not set up yet. Turn Easy Setup back on for it in RecompLauncher, pick your "
                        "disc image there and let it build the game.")
         else:
+            how = ("in this folder run: python\\python.exe bmx2launcher.py" if RUNNER else "run this program with")
             message = ("The game is not set up yet. Install it with RecompLauncher (recomplauncher.com), "
-                       "which builds it from your own disc, or run this program with "
-                       "--disc=<your disc image> prepare --accept-downloads.")
+                       "which builds it from your own disc, or %s "
+                       "--disc=<your disc image> prepare --accept-downloads." % how)
     except (Fail, OSError) as e:
         message = "%s cannot start: %s" % (GAME_NAME, e)
     print(message, flush=True)

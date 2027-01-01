@@ -45,7 +45,11 @@ On Windows you do not need to install a compiler or Python. The setup step
 downloads its own build tools and SDL3 for gamepads (about 200 MB) into the
 game's folder and writes nothing outside it.
 
-**Linux:** the game is built with your system's tools. Install a C compiler,
+**Steam Deck**, or a Linux system without a C compiler: nothing to install. The
+setup step downloads a portable compiler (Zig) and SDL2's headers (about 65 MB)
+into the game's folder.
+
+**Linux with a C compiler:** the game is built with your system's tools. Install
 Python 3, and the SDL2, OpenGL and EGL development files first:
 
 ```
@@ -56,7 +60,7 @@ sudo pacman -S gcc python sdl2 mesa                                  # Arch
 
 The Linux release (`DaveMirraFreestyleBMX2-<version>-Linux-x86_64.tar.gz`)
 holds the program `Dave Mirra Freestyle BMX 2`; it takes the same commands as
-the Windows exe below. The setup step only downloads the project's source.
+the Windows exe below. With your system's tools, the setup step only downloads the project's source.
 
 ## Install and play
 
@@ -74,24 +78,29 @@ your settings and memory card saves.
 
 **Without RecompLauncher:** download `DaveMirraFreestyleBMX2-<version>-Windows-x64.zip`
 from the [Releases](https://github.com/ADHD-TISM/Dave-Mirra-2-Recomp/releases)
-page and unpack all of it (the exe needs the `_internal` folder next to it).
-Then, in that folder, build once and play:
+page and unpack all of it. The folder `Dave Mirra Freestyle BMX 2` has the
+launcher (`bmx2launcher.py`) and, in `python`, the official Python from
+python.org that runs it. Then, in that folder, build once and play:
 
 ```
-"Dave Mirra Freestyle BMX 2.exe" --disc=<your .cue, .iso or .chd> prepare --accept-downloads
-"Dave Mirra Freestyle BMX 2.exe" --disc=<your .cue, .iso or .chd> run
+python\python.exe bmx2launcher.py --disc=<your .cue, .iso or .chd> prepare --accept-downloads
+python\python.exe bmx2launcher.py --disc=<your .cue, .iso or .chd> run
 ```
 
-On Linux, unpack the `.tar.gz` and use `"./Dave Mirra Freestyle BMX 2"` the
-same way. The built game is `game/bmx2`.
+On Linux, unpack the `.tar.gz` and use `"./Dave Mirra Freestyle BMX 2"` with
+the same words after it (`--disc=... prepare --accept-downloads`, then `run`).
+The built game is `game/bmx2`.
 
-After `prepare`, a double click on `Dave Mirra Freestyle BMX 2.exe` starts
-the game. It has no window of its own. Without `--disc=`, it uses the first
-image of the game in a `Dave Mirra 2` folder next to it.
+After `prepare`, a double click on `python\Dave Mirra Freestyle BMX 2.exe`
+starts the game. It has no window of its own. Without `--disc=`, it uses the
+first image of the game in a `Dave Mirra 2` folder next to it.
 
-To update, delete the `_internal` folder, unpack the new release zip into the
-folder and run the `prepare` line again. For another disc image, run
-`prepare` with the new `--disc=`.
+To update, unpack the new release zip over the folder and run the `prepare`
+line again. From v1.2.1 the zip has this one folder; to update an older
+release (with `Dave Mirra Freestyle BMX 2.exe` and `_internal` at the top),
+copy what is inside the new `Dave Mirra Freestyle BMX 2` folder into your old
+folder (the one with `game`), delete the old exe and `_internal`, and run the
+`prepare` line again: your settings and saves stay in `game`. For another disc image, run `prepare` with the new `--disc=`.
 
 ## Controls
 
@@ -241,14 +250,16 @@ The setup step does all of this for you. To work on the code directly:
 - `launcher/bmx2launcher.py` is the program players get
   (`python launcher/bmx2launcher.py --help`): the setup step (`prepare`) and
   the game starter (`run`) that `recomplauncher.json` names.
-  `sh launcher/release.sh v1.2.3` packs a release zip with the exe, its
-  `_internal` folder (PyInstaller one-folder mode: the exe needs it),
-  `chdread.exe`, `recomplauncher.json` and `THIRD_PARTY_NOTICES.txt`. Build
-  PyInstaller's bootloader from source first, so the exe does not carry the
-  prebuilt one that virus scanners flag: `sh launcher/build_bootloader.sh`
-  (downloads the pinned PyInstaller source from PyPI, about 4.4 MB, checks
-  its SHA-256 and builds it with MinGW-w64 gcc), then
-  `PYI_SRC=build/pyinstaller-src/pyinstaller-6.22.3 sh launcher/release.sh v1.2.3`.
+  `sh launcher/release.sh v1.2.3` packs the release: the Windows zip
+  (`launcher/mkrelease.py`: the official embeddable Python 3.12.8 from
+  python.org, signed by the Python Software Foundation, runs
+  `bmx2launcher.py`; no PyInstaller program, which virus scanners flagged)
+  with `chdread.exe`, `recomplauncher.json` and `THIRD_PARTY_NOTICES.txt`, and
+  the Linux `.tar.gz`. Pass the pinned Python:
+  `PY_EMBED_ZIP=<python-3.12.8-embed-amd64.zip> sh launcher/release.sh v1.2.3`
+  (or `PY_EMBED_DIR=` with it unpacked and a `python-version.txt` naming it);
+  every file is checked against its SHA-256. `launcher/build_exe.sh` still
+  builds a PyInstaller program for testing.
 
 Never commit game data: no disc images, extracted files or generated code.
 The `.gitignore` only lets source files in.

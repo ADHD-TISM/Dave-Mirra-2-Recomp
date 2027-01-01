@@ -8,6 +8,7 @@ import io
 import os
 import shutil
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -615,7 +616,7 @@ def _prepare(accept, android=False, **stubs):
     sys.stdout = out
     try:
         with _Stubs(**base):
-            code = bl.prepare(None, _FakeConfig(disc="game.cue"), accept, lambda s: print(s), android)
+            code = bl.prepare(bl.Paths("root"), _FakeConfig(disc="game.cue"), accept, lambda s: print(s), android)
     finally:
         sys.stdout = real
     return code, out.getvalue().splitlines(), calls
@@ -1095,7 +1096,76 @@ def test_an_unexpected_error_does_not_escape(d):
         check(bl.guarded_main(["prepare"]) == 1 and len(boxes) == 1, "a message box during prepare")
 
 
+@contextlib.contextmanager
+def no_compiler():
+    """Linux paths on a system with Python 3 but no C compiler (the Steam Deck)."""
+    old_cc, old_which = os.environ.pop("BMX2_CC", None), bl.shutil.which
+    bl.shutil.which = lambda c, *a, **k: "/usr/bin/python3" if c == "python3" else None
+    try:
+        with linux_flow():
+            yield
+    finally:
+        bl.shutil.which = old_which
+        if old_cc is not None:
+            os.environ["BMX2_CC"] = old_cc
+
+
+def _tar(path, names):
+    with tarfile.open(path, "w:gz") as t:
+        for n in names:
+            m = tarfile.TarInfo(n)
+            m.size, m.mode = 1, 0o755
+            t.addfile(m, io.BytesIO(b"x"))
+
+
+def test_linux_without_a_compiler_gets_the_portable_one(d):
+    P, fetched = bl.Paths(d), []
+
+    def fetch(url, z, log, sha=None, label=None):
+        fetched.append(url)
+        os.makedirs(os.path.dirname(z), exist_ok=True)
+        _tar(z, [bl.ZIG_NAME + "/zig", bl.ZIG_NAME + "/lib/std.zig"] if url == bl.ZIG_URL else
+             [bl.SDL2_NAME + "/include/SDL.h", bl.SDL2_NAME + "/src/SDL.c"])
+    with no_compiler(), _Stubs(fetch=fetch, linux_missing=lambda P: [] if P.clang else ["a C compiler"]):
+        check(not P.clang and not P.portable and not bl.compiler_current(P), "no compiler at first")
+        bl.install_toolchain(P, lambda s: None)
+        check(fetched == [bl.ZIG_URL, bl.SDL2_URL], fetched)
+        check(P.portable and bl.compiler_current(P), "the portable compiler is in use and current")
+        check(files_under(P.zigdir) == sorted(["cc", "zig", "lib/std.zig", bl.TOOL_MARK, "sdl2/include/SDL.h"]
+                                              + ["sdl2/include/" + n for n in bl.ZIG_HEADERS]), files_under(P.zigdir))
+        check(os.listdir(P.dl) == [] and not os.path.exists(P.zigdir + ".tmp"), "the downloads are cleared away")
+        check(b"\r" not in open(P.clang, "rb").read(), "the wrapper has Linux line ends")
+        check("-l:libSDL2-2.0.so.0" in bl.link_args(P), bl.link_args(P))
+        bl.install_toolchain(P, lambda s: None)
+        check(len(fetched) == 2, "installed once")
+        with _Stubs(ZIG_MARK="a newer one"):
+            check(not bl.compiler_current(P), "a newer pin is downloaded again")
+            check(bl.compiler_id(P) == "a newer one", "and everything is compiled again with it")
+        os.environ["BMX2_CC"] = "/usr/bin/gcc"     # a compiler installed later wins
+        try:
+            check(not P.portable, "the system's compiler comes first")
+        finally:
+            del os.environ["BMX2_CC"]
+
+
+def test_linux_without_a_compiler_downloads_only_with_consent(d):
+    with no_compiler():
+        code, _lines, calls = _prepare(False, toolchain_ok=lambda P: False)
+    check(code == bl.NEEDS_DOWNLOADS and calls == [], (code, calls))
+
+
 def test_linux_setup_names_the_missing_packages(d):
+    old = os.environ.get("BMX2_CC")
+    os.environ["BMX2_CC"] = "/usr/bin/gcc"
+    try:
+        _names_the_missing_packages()
+    finally:
+        os.environ.pop("BMX2_CC")
+        if old is not None:
+            os.environ["BMX2_CC"] = old
+
+
+def _names_the_missing_packages():
     with linux_flow():
         try:
             _prepare(True, toolchain_ok=lambda P: False, install_toolchain=bl.install_toolchain,
@@ -1118,7 +1188,7 @@ def test_linux_first_setup_from_a_chd_waits_for_the_project(d):
 
 def test_linux_links_sdl2_opengl_and_egl(d):
     with linux_flow(), _Stubs(sdl2_flags=lambda kind: ["-lSDL2"] if kind == "libs" else ["-I/usr/include/SDL2"]):
-        a = bl.link_args()
+        a = bl.link_args(bl.Paths(d))
         check(a[0] == "-lSDL2" and "-lGL" in a and "-lEGL" in a and "-static" not in a, a)
         f = bl._flags(bl.Paths(d), os.path.join(d, "bmx2recomp", "runtime", "x.c"))
         check("-I/usr/include/SDL2" in f, f)
@@ -1389,6 +1459,55 @@ def test_up_to_date_game_takes_the_generated_image(d):
     C = _FakeConfig(exe_image=["fpA", "cA"])                      # no generated record: nothing changes
     bl.adopt_generated_image(P, C, lambda s: None)
     check(C.get("exe_image") == ["fpA", "cA"], "no gen_image: the record stays")
+
+
+def test_runner_release_words_and_python(d):
+    # recomplauncher.json starts the release's Python with "-I {install}/bmx2launcher.py" first: main leaves them out
+    seen = []
+    old_cli, old_attach = bl.cli, bl.attach_std_streams
+    bl.cli, bl.attach_std_streams = (lambda argv: seen.append(argv) or 0), (lambda: None)
+    try:
+        bl.main(["-I", os.path.join(d, "bmx2launcher.py"), "--root", d, "status"])
+    finally:
+        bl.cli, bl.attach_std_streams = old_cli, old_attach
+    check(seen == [["--root", d, "status"]], "the -I and script words are left out: %r" % seen)
+    # a release's renamed pythonw.exe runs the code translator with python.exe beside it
+    py = os.path.join(d, "python")
+    os.makedirs(py)
+    for n in ("Dave Mirra Freestyle BMX 2.exe", "python.exe"):
+        open(os.path.join(py, n), "wb").close()
+    old_exe, old_frozen, old_win = sys.executable, bl.FROZEN, bl.WIN
+    sys.executable, bl.FROZEN, bl.WIN = os.path.join(py, "Dave Mirra Freestyle BMX 2.exe"), False, True
+    try:
+        check(bl.Paths(d).tool_python == os.path.join(py, "python.exe"), "the console Python beside the runner")
+    finally:
+        sys.executable, bl.FROZEN, bl.WIN = old_exe, old_frozen, old_win
+
+
+def test_mkrelease_refuses_a_changed_python_or_manifest(d):
+    spec2 = importlib.util.spec_from_file_location("mkrelease", os.path.join(HERE, "mkrelease.py"))
+    mk = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(mk)
+    pins = {"python.exe": bl.hashlib.sha256(b"py").hexdigest(), "python312._pth": bl.hashlib.sha256(b"x\n#import site\n").hexdigest()}
+    pyd = os.path.join(d, "py")
+    os.makedirs(pyd)
+    with open(os.path.join(pyd, mk.MARK), "w") as f:
+        f.write(mk.PY_NAME)
+    with open(os.path.join(pyd, "python.exe"), "wb") as f:
+        f.write(b"changed")
+    with open(os.path.join(pyd, "python312._pth"), "wb") as f:
+        f.write(b"x\n#import site\n")
+    try:
+        mk.python_files(["--python-dir", pyd], pins, lambda rel: b"")
+        raise AssertionError("a changed python.exe was taken")
+    except SystemExit as e:
+        check("changed ['python.exe']" in str(e), "names the changed file: %s" % e)
+    bad = b'{"start": {"program": ["x.exe"], "args": []}, "prepare": {"program": ["x.exe"], "args": []}}'
+    try:
+        mk.main(["v1.2.1", d, "c.exe", "n.txt", "--python-dir", pyd], pins, lambda rel: bad)
+        raise AssertionError("a manifest that does not start the runner was packed")
+    except SystemExit as e:
+        check("does not run" in str(e), "says the manifest does not run the runner: %s" % e)
 
 
 def main():
