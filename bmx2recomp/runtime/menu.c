@@ -1009,9 +1009,15 @@ static int key_pad_bits(WPARAM vk) {   /* the pad buttons Steam's desktop layout
     return vk == VK_ESCAPE ? 0x0010 | 0x2000 : vk == VK_RETURN ? 0x1000 : vk == VK_UP ? 0x0001 : vk == VK_DOWN ? 0x0002 :
            vk == VK_LEFT ? 0x0004 : vk == VK_RIGHT ? 0x0008 : 0;   /* XB_START | XB_B, XB_A, the d-pad (below) */
 }
+#if !defined(_WIN32) && !defined(__ANDROID__)
+int plat_pad_echo(int pad, int bits, unsigned ms);   /* plat_sdl.c: the same, from the pads' button events */
+#endif
 static int pad_echo_bits(int bits) {   /* one of these buttons is held, or was pressed within PAD_ECHO_MS */
     if (!bits) return 0;
     if (pad_seen & bits) return 1;
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    if (plat_pad_echo(-1, bits, PAD_ECHO_MS)) return 1;   /* a press over before this frame's read, or a slow frame */
+#endif
     DWORD t = GetTickCount();
     for (int k = 0; k < 16; k++) if (bits >> k & pad_edge_set >> k & 1 && t - pad_edge_at[k] < PAD_ECHO_MS) return 1;
     return 0;

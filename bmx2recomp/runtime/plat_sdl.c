@@ -75,6 +75,7 @@ int MessageBoxA(void *wnd, const char *text, const char *caption, unsigned type)
 /* ---- gamepads as XInput slots 0-3 ---------------------------------------------- */
 static SDL_GameController *slot[4];
 static SDL_JoystickID slot_id[4];
+static int ev_held[4], ev_recent[4]; static Uint32 ev_down_at[4][16];   /* plat_sdl_button, per slot; ev_recent: ev_down_at set */
 
 void plat_sdl_event(const SDL_Event *e) {
     if (e->type == SDL_CONTROLLERDEVICEADDED) {
@@ -89,8 +90,46 @@ void plat_sdl_event(const SDL_Event *e) {
         fprintf(stderr, "pad: %s is gamepad %d\n", SDL_GameControllerName(c) ? SDL_GameControllerName(c) : "a controller", k + 1);
     } else if (e->type == SDL_CONTROLLERDEVICEREMOVED) {
         for (int k = 0; k < 4; k++)
-            if (slot[k] && slot_id[k] == e->cdevice.which) { SDL_GameControllerClose(slot[k]); slot[k] = NULL; }
+            if (slot[k] && slot_id[k] == e->cdevice.which) { SDL_GameControllerClose(slot[k]); slot[k] = NULL; ev_held[k] = ev_recent[k] = 0; }
     }
+}
+
+/* Steam's desktop layout sends a key for some pad buttons (menu.c, pad.c). The game reads the pads once a frame, so
+   a short press, or one in a slow frame, can be over before that read: the button events, timed here in the event
+   pump that also brings the key, say whether a button of a pad is held or went down in the last ms milliseconds */
+static int xbit(int b) {   /* SDL button -> XInput bit (as plat_xinput_get), 0 = none */
+    static const WORD m[] = { [SDL_CONTROLLER_BUTTON_A] = 0x1000, [SDL_CONTROLLER_BUTTON_B] = 0x2000,
+        [SDL_CONTROLLER_BUTTON_X] = 0x4000, [SDL_CONTROLLER_BUTTON_Y] = 0x8000, [SDL_CONTROLLER_BUTTON_BACK] = 0x0020,
+        [SDL_CONTROLLER_BUTTON_START] = 0x0010, [SDL_CONTROLLER_BUTTON_LEFTSTICK] = 0x0040,
+        [SDL_CONTROLLER_BUTTON_RIGHTSTICK] = 0x0080, [SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = 0x0100,
+        [SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = 0x0200, [SDL_CONTROLLER_BUTTON_DPAD_UP] = 0x0001,
+        [SDL_CONTROLLER_BUTTON_DPAD_DOWN] = 0x0002, [SDL_CONTROLLER_BUTTON_DPAD_LEFT] = 0x0004,
+        [SDL_CONTROLLER_BUTTON_DPAD_RIGHT] = 0x0008 };
+    return b >= 0 && b < (int)(sizeof m / sizeof m[0]) ? m[b] : 0;
+}
+void plat_sdl_button(const SDL_Event *e) {
+    int x = xbit(e->cbutton.button), s = 0;
+    while (s < 4 && !(slot[s] && slot_id[s] == e->cbutton.which)) s++;
+    if (!x || s == 4) return;
+    if (e->type == SDL_CONTROLLERBUTTONDOWN) {
+        ev_held[s] |= x; ev_recent[s] |= x;
+        for (int k = 0; k < 16; k++) if (x >> k & 1) ev_down_at[s][k] = SDL_GetTicks();
+    } else ev_held[s] &= ~x;
+}
+/* slot -1: any pad. shortcut: -1 also counts a spare pad the menu ignores (holding B there hides a real Escape); give
+   it the menu's pad rules if that ever matters */
+int plat_pad_echo(int pad, int bits, unsigned ms) {
+    Uint32 t = SDL_GetTicks(); int hit = 0;
+    for (int s = 0; s < 4; s++) {
+        int mine = pad < 0 || s == pad;   /* every slot's old presses expire here, asked for or not */
+        if (mine && ev_held[s] & bits) hit = 1;
+        for (int k = 0; k < 16; k++)
+            if (ev_recent[s] >> k & 1) {
+                if (t - ev_down_at[s][k] < ms) { if (mine && bits >> k & 1) hit = 1; }
+                else ev_recent[s] &= ~(1 << k);   /* expired: cleared, so the 49.7-day tick wrap cannot bring it back */
+            }
+    }
+    return hit;
 }
 
 DWORD plat_xinput_get(DWORD idx, plat_xi_state *s) {

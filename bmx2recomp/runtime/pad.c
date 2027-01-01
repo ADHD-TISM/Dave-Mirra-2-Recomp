@@ -481,9 +481,22 @@ static int read_host(int port, pad_in *p) {
         return s >= 0 || nscripts[1] > 0;
     }
 
+    /* Steam's desktop layout (Steam Deck, Desktop Mode) also sends a key for some pad buttons: Enter for A, Escape for
+       Start and B, Tab for Select, the arrows for the d-pad. Such a key while that button of player 1's pad is held, or
+       within 150 ms of its press (plat_sdl.c times the button events), is the same press again (Enter would be Start:
+       every A paused the game). Linux only, where it was seen; a player without a pad keeps every key */
     extern int gsgl_has_focus(void);
     if (gsgl_has_focus()) {
+#if !defined(_WIN32) && !defined(__ANDROID__)
+        int plat_pad_echo(int pad, int bits, unsigned ms);
+        int held = s >= 0 && xs_ok[s] ? xs[s].g.buttons : 0;
+#define ECHO(vk) ((vk) == VK_RETURN ? 0x1000 : (vk) == VK_ESCAPE ? 0x2010 : (vk) == VK_TAB ? 0x0020 : \
+                  (vk) == VK_UP ? 0x0001 : (vk) == VK_DOWN ? 0x0002 : (vk) == VK_LEFT ? 0x0004 : (vk) == VK_RIGHT ? 0x0008 : 0)
+#define K(vk) ((GetAsyncKeyState(vk) & 0x8000) && !(s >= 0 && ((ECHO(vk) & held) || plat_pad_echo(s, ECHO(vk), 150))))
+#else
 #define K(vk) (GetAsyncKeyState(vk) & 0x8000)
+#define ECHO(vk) 0
+#endif
         static const u16 bit[16] = { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_START, B_SELECT, B_CROSS, B_CIRCLE,
                                      B_SQUARE, B_TRIANGLE, B_L1, B_R1, B_L2, B_R2, B_L3, B_R3 };
 #define KB(b) ((g_cfg.keys[b][0] && K(g_cfg.keys[b][0])) || (g_cfg.keys[b][1] && K(g_cfg.keys[b][1])))
@@ -501,6 +514,7 @@ static int read_host(int port, pad_in *p) {
         if (u || d) p->ry = stick(u, d);
 #undef KB
 #undef K
+#undef ECHO
     }
 
     if (s >= 0 && xs_ok[s]) gamepad_in(p, &xs[s]);

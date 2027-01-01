@@ -629,7 +629,7 @@ static void set_fullscreen(int on) {
 }
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
 void menu_on_mouse(int click, int x, int y, int w, int h);
-void plat_sdl_event(const SDL_Event *e);
+void plat_sdl_event(const SDL_Event *e); void plat_sdl_button(const SDL_Event *e);
 int gsgl_screenshot_key_free(void); void gsgl_request_screenshot(void);   /* F12 screenshots, below */
 #ifndef VK_F12
 #define VK_F12 0x7B   /* plat_sdl.c maps F1..F12 from scancodes */
@@ -668,6 +668,7 @@ void gsgl_pump(void) {
             if (e.window.event == SDL_WINDOWEVENT_MOVED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) moves_from = (SDL_GetTicks() + 200) | 1;
             break;
         case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: plat_sdl_event(&e); break;
+        case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: plat_sdl_button(&e); break;   /* Steam's keys (menu.c) */
         }
     }
     had_focus = win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
