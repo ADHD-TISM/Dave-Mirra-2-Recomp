@@ -330,6 +330,15 @@ static void rpc_loop(u32 qd) {
         if (r.sid == 0x45 && (r.fn == 3 || r.fn == 4)) {   /* ZCDDVD file open: movie name */
             char nm[256]; gstr(s->buf, nm, sizeof nm);
             if (strstr(nm, ".PSS") || strstr(nm, ".pss")) {
+                /* test switch MOVIE_SWAP=<NAME.PSS> (testing the movie decoders): the first boot movie
+                   opens that movie of ASSETS\MOVIE instead (the name is read once per movie open) */
+                const char *swap = getenv("MOVIE_SWAP"), *at = strstr(nm, "ACCLAIM.PSS");
+                if (swap && *swap && at && strlen(swap) <= 11) {   /* not longer than ACCLAIM.PSS: the path never grows */
+                    char t[256]; snprintf(t, sizeof t, "%.*s%s%s", (int)(at - nm), nm, swap, at + 11);
+                    for (size_t k = 0; k <= strlen(t); k++) iw8(s->buf + (u32)k, (u8)t[k]);
+                    LOG("iop: MOVIE_SWAP opens %s in place of %s\n", t, nm);
+                    snprintf(nm, sizeof nm, "%s", t);
+                }
                 extern void pad_movie_opened(const char *name);
                 pad_movie_opened(nm);                         /* skip_intro */
                 if (g_no_movies) iw8(s->buf, '?');            /* lookup fails (not a clean skip, see NOTES) */

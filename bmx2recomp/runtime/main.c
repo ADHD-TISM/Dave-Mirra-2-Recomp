@@ -225,6 +225,7 @@ int ee_hook(u32 a) {
         return 1;
     }
     }
+    if (a >= 0x001cf238u && a <= 0x001cf6c0u) { int mpeg_hook(u32 a); return mpeg_hook(a); }   /* libmpeg: native movie decoder */
     return 0;
 }
 
@@ -254,7 +255,7 @@ void check_frame_limit(void) {
     }
     if (max_frames && g_frame >= max_frames) {
         extern void kernel_dump(void);
-        LOG("frame limit reached\n"); kernel_dump(); ipu_stats();
+        LOG("frame limit reached\n"); kernel_dump(); ipu_stats(); { void mpeg_stats(void); mpeg_stats(); }
         if (getenv("EE_DUMP")) { FILE *f = fopen(getenv("EE_DUMP"), "wb"); if (f) { fwrite(ee_ram, 1, 32 << 20, f); fclose(f); } }
         gst_sync(); gst_stats();
         { void gsgl_stats(void), vif_stats(void), vu_stats(void); gsgl_stats(); vif_stats(); vu_stats(); spu2_stats(); }

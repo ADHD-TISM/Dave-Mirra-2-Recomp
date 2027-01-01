@@ -85,6 +85,15 @@
       "defaults": { "fullscreen": "0" }
     },
     {
+      "id": "videos", "label": "Videos", "group": "Picture",
+      "help": "Sharp smooths the blocks in the movies and enlarges them crisply. Original shows them as the PS2 did.",
+      "choices": [
+        { "label": "Sharp", "set": { "videos": "sharp" } },
+        { "label": "Original", "set": { "videos": "original" } }
+      ],
+      "defaults": { "videos": "sharp" }
+    },
+    {
       "id": "window_size", "label": "Window size", "group": "Picture", "when": { "fullscreen": "0" },
       "help": "Auto is 1280x960 (1280x720 with widescreen), made smaller to fit the screen.",
       "choices": [

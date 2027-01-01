@@ -715,6 +715,7 @@ static struct {
     GLint atst, aref, afail_pass, fge, fogcol, abe, csel, pabe, fba, abd, sgn, fix;
     GLint mip[7], mxl, mmin, lcm, mipl, mipk, mipmin;
     GLint beq, cwrap, fbmask;   /* framebuffer fetch only */
+    GLint film, filmon, filmsz, filmth;   /* a movie picture drawn sharp (film.c): its texture on unit 7, size, thresholds */
 } U;
 static GLint cu_dst, cu_src, cu_tex, cu_alpha1;
 
@@ -749,7 +750,7 @@ static const char *fs_src =
     "#if FBFETCH\n"
     "uniform int u_beq, u_cwrap; uniform ivec4 u_fbmask;\n"
     "#endif\n"
-    "uniform sampler2D u_tex, u_mip1, u_mip2, u_mip3, u_mip4, u_mip5, u_mip6;\n"
+    "uniform sampler2D u_tex, u_mip1, u_mip2, u_mip3, u_mip4, u_mip5, u_mip6, u_film; uniform int u_filmon; uniform vec2 u_filmsz, u_filmth;\n"
     "uniform int u_mxl, u_mmin, u_lcm, u_mipl; uniform float u_mipk, u_mipmin;\n"
     "uniform int u_tme, u_fst, u_tfx, u_tcc, u_linear, u_rt24, u_aem;\n"
     "uniform vec2 u_tsize; uniform vec4 u_tmap; uniform ivec2 u_wrap; uniform ivec4 u_region; uniform float u_ta0;\n"
@@ -783,6 +784,23 @@ static const char *fs_src =
     "  vec2 p = uv - 0.5; ivec2 i = ivec2(floor(p)); vec2 f = p - floor(p);\n"
     "  return floor(mix(mix(fetchl(l, i), fetchl(l, i + ivec2(1, 0)), f.x), mix(fetchl(l, i + ivec2(0, 1)), fetchl(l, i + ivec2(1, 1)), f.x), f.y));\n"
     "}\n"
+    /* film.c: the movie picture (Y, Cb, Cr) enlarged by Catmull-Rom at this pixel, then the IPU's colours and alpha */
+    "vec4 cr4(float f) { float f2 = f * f, f3 = f2 * f;\n"
+    "  return vec4(-0.5 * f3 + f2 - 0.5 * f, 1.5 * f3 - 2.5 * f2 + 1.0, -1.5 * f3 + 2.0 * f2 + 0.5 * f, 0.5 * f3 - 0.5 * f2); }\n"
+    "vec4 film(vec2 uv) {\n"
+    "  vec2 p = uv - 0.5; vec2 b = floor(p); vec4 wx = cr4(p.x - b.x), wy = cr4(p.y - b.y);\n"
+    "  ivec2 mx = ivec2(u_filmsz) - 1; vec3 s = vec3(0.0);\n"
+    "  for (int j = 0; j < 4; j++) { vec3 r = vec3(0.0);\n"
+    "    for (int i = 0; i < 4; i++) { ivec2 c = ivec2(b) + ivec2(i - 1, j - 1);\n"   /* REPEAT: the taps wrap too */
+    "      c = ivec2(u_wrap.x == 0 ? (c.x + 4 * (mx.x + 1)) % (mx.x + 1) : clamp(c.x, 0, mx.x),\n"   /* c >= -2: % of a positive */
+    "                u_wrap.y == 0 ? (c.y + 4 * (mx.y + 1)) % (mx.y + 1) : clamp(c.y, 0, mx.y));\n"
+    "      r += wx[i] * texelFetch(u_film, c, 0).rgb; }\n"
+    "    s += wy[j] * r; }\n"
+    "  s = s * 255.0 - vec3(16.0, 128.0, 128.0);\n"
+    "  vec3 c = clamp(floor((vec3(298.0 * s.x + 409.0 * s.z, 298.0 * s.x - 100.0 * s.y - 208.0 * s.z, 298.0 * s.x + 516.0 * s.y) + 128.0) / 256.0 + 1e-4), 0.0, 255.0);\n"   /* + 1e-4: a whole number stays whole */
+    "  if (all(lessThan(c, vec3(u_filmth.x)))) return vec4(0.0);\n"
+    "  return vec4(c, all(lessThan(c, vec3(u_filmth.y))) ? 64.0 : 128.0);\n"
+    "}\n"
     "bool atest(float a) {\n"
     "  int ia = int(a);\n"
     "  if (u_atst == 0) return false; if (u_atst == 1) return true;\n"
@@ -805,7 +823,9 @@ static const char *fs_src =
     "    vec4 t;\n"
     "    float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;\n"
     "    if (u_mxl > 0) lod = max(lod, u_mipmin);\n"
-    "    if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);\n"
+    "    vec2 fuv = vec2(u_wrap.x == 0 ? mod(uv.x, u_tsize.x) : uv.x, u_wrap.y == 0 ? mod(uv.y, u_tsize.y) : uv.y);\n"   /* REPEAT */
+    "    if (u_filmon == 1 && fuv.x < u_filmsz.x && fuv.y < u_filmsz.y) t = film(fuv);\n"   /* film.c: the movie, enlarged sharp */
+    "    else if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);\n"
     "    else {\n"
     "      bool inlin = u_mmin == 4 || u_mmin == 5, between = u_mmin == 3 || u_mmin == 5;\n"
     "      lod = min(lod, float(u_mxl));\n"
@@ -1310,8 +1330,12 @@ typedef struct {
     u32 tbp, tbw, tpsm, tw, th, cbp, cpsm, csa, clut_hash, ta0, ta1, aem;
     u32 gen; u64 stamp;
     GLuint tex;
+    GLuint film;                     /* film.c: the movie picture these texels are, cleaned (Y, Cb, Cr); 0 none */
+    int film_w, film_h; u32 film_th0, film_th1;   /* its size (texels from the top left) and alpha thresholds */
     u32 amax;                        /* highest decoded texel alpha (GS_FEATURES) */
 } tcache;
+static const tcache *tex_film;       /* the entry texture_from_memory returned last, when it has a film */
+static u64 n_film_draws;             /* batches drawn from a film (the exit log) */
 static tcache tc[NTC];
 static u64 tc_clock, n_decodes, tc_texels;   /* tc_texels: all cached textures */
 
@@ -1385,7 +1409,7 @@ static GLuint texture_from_memory_(const gs_draw_state *s) {
         tcache *e = &tc[tc_hint[hk]];
         if (e->used && TC_KEY_EQ(e, s)) {
             e->stamp = ++tc_clock;
-            if (e->gen == g) { tex_amax = e->amax; return e->tex; }
+            if (e->gen == g) { tex_amax = e->amax; tex_film = e->film ? e : NULL; return e->tex; }
             old = e;
             goto decode;
         }
@@ -1396,7 +1420,7 @@ static GLuint texture_from_memory_(const gs_draw_state *s) {
         if (TC_KEY_EQ(e, s)) {
             e->stamp = ++tc_clock;
             tc_hint[hk] = (u16)i;
-            if (e->gen == g) { tex_amax = e->amax; return e->tex; }
+            if (e->gen == g) { tex_amax = e->amax; tex_film = e->film ? e : NULL; return e->tex; }
             old = e; free_e = 0;   /* same texture, stale: decode into it */
             goto decode;
         }
@@ -1423,8 +1447,25 @@ decode:;
     glBindTexture(GL_TEXTURE_2D, e->tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+    {   /* film.c: a movie picture keeps a cleaned copy, enlarged by the shader (only 32-bit texels can be one) */
+        u32 *film_planes(const u32 *pix, int tw, int th, int *w, int *h, u32 *th0, u32 *th1);
+        int fw = 0, fh = 0; u32 t0 = 0, t1 = 0;
+        u32 *yc = s->tpsm == PSMCT32 && w >= 64 && h >= 64 ? film_planes(pix, (int)w, (int)h, &fw, &fh, &t0, &t1) : NULL;
+        if (yc && (!e->film || e->film_w != fw || e->film_h != fh)) {
+            if (e->film) glDeleteTextures(1, &e->film);
+            e->film = new_tex_try(fw, fh, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, 0);   /* 0: no memory, drawn as before */
+            if (!e->film) { free(yc); yc = NULL; }
+        } else if (!yc && e->film) { glDeleteTextures(1, &e->film); e->film = 0; }
+        if (yc) {
+            glBindTexture(GL_TEXTURE_2D, e->film);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, fw, fh, GL_RGBA, GL_UNSIGNED_BYTE, yc);
+            e->film_w = fw; e->film_h = fh; e->film_th0 = t0; e->film_th1 = t1;
+            free(yc);
+        }
+    }
     free(pix);
     n_decodes++;
+    tex_film = e->film ? e : NULL;
     return e->tex;
 }
 
@@ -1730,7 +1771,7 @@ void gsgl_flush(void) {
 
     u64 tc0 = __rdtsc();
     /* texture */
-    GLuint tex = 0; float tmx = 1, tmy = 1, tox = 0, toy = 0; int rt24 = 0;
+    GLuint tex = 0; const tcache *film = NULL; float tmx = 1, tmy = 1, tox = 0, toy = 0; int rt24 = 0;
     /* Mipmapping (TEX1 MXL > 0, MMIN 2..5). The game uploads only the levels
      * from the needed level of detail down (vif1_intc_handler 0x107668), so a
      * distant object's TEX0 base (level 0) is often TBP 0. If no vertex can
@@ -1791,7 +1832,13 @@ void gsgl_flush(void) {
                tsize stays TW/TH: it only scales the coordinates. */
             gs_draw_state d = st;
             region_grow(&d, &st, 0);
+            tex_film = NULL;
             tex = texture_from_memory(&d);
+            /* film.c: a movie picture, drawn plainly (no mipmaps, plain or clamped edges): sampled from its sharper copy */
+            /* REPEAT only where the picture fills the texture that way: its taps wrap at the picture's edge */
+            if (tex_film && !mxl_use && d.tw == st.tw && d.th == st.th && st.wms < 2 && st.wmt < 2 &&
+                (st.wms == 1 || tex_film->film_w == 1 << st.tw) && (st.wmt == 1 || tex_film->film_h == 1 << st.th) &&
+                __atomic_load_n(&g_cfg.videos_sharp, __ATOMIC_ACQUIRE)) film = tex_film;   /* Original: at once, also cached */
         }
         if (fu_tex_on && st.abe && st.alpha_c == 0 && st.tcc &&
             ((st.alpha_a == 1) != (st.alpha_b == 1) || (st.alpha_a == 0) != (st.alpha_b == 0))) {
@@ -1873,6 +1920,11 @@ void gsgl_flush(void) {
         U4f(U.tmap, tmx, tmy, tox, toy);
         U2i(U.wrap, st.wms, st.wmt);
         U4i(U.region, st.minu, st.maxu, st.minv, st.maxv);
+    }
+    U1i(U.filmon, film != NULL);
+    if (film) {
+        U2f(U.filmsz, (float)film->film_w, (float)film->film_h); U2f(U.filmth, (float)film->film_th0, (float)film->film_th1);
+        glActiveTexture(GL_TEXTURE0 + 7); glBindTexture(GL_TEXTURE_2D, film->film); glActiveTexture(GL_TEXTURE0); n_film_draws++;
     }
     U1i(U.atst, st.atst); U1i(U.aref, st.aref);
     U1i(U.fge, st.fge);
@@ -2739,6 +2791,8 @@ void gsgl_stats(void) {
         (unsigned long long)n_batches, (unsigned long long)n_draw_verts, (unsigned long long)n_targets_made,
         (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes, (double)tc_texels * 4 / 1048576, (unsigned long long)n_culled);
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);
+    { extern volatile int g_film_drawn, g_film_seen;
+      LOG("gs: movies: %d pictures, %d made sharp, %llu batches drawn from them\n", g_film_seen, g_film_drawn, (unsigned long long)n_film_draws); }
     if (n_lost_oom) LOG("gs: %llu draws lost: no graphics memory for their target\n", (unsigned long long)n_lost_oom);
     LOG("gs: %llu mipmapped batches, %llu of them never reach level 0 (not decoded), %llu more without a level 0 (TBP 0: held at level 1)\n",
         (unsigned long long)n_mip_batches, (unsigned long long)n_mip_skip0, (unsigned long long)n_mip_no0);
@@ -2893,13 +2947,14 @@ int gsgl_init(int show_window, int scale) {
     UL(tsize); UL(tmap); UL(wrap); UL(region); UL(ta0); UL(atst); UL(aref); UL(afail_pass); UL(fge); UL(fogcol);
     UL(abe); UL(csel); UL(pabe); UL(fba); UL(abd); UL(sgn); UL(fix);
     UL(mxl); UL(mmin); UL(lcm); UL(mipl); UL(mipk); UL(mipmin);
-    UL(beq); UL(cwrap); UL(fbmask);
+    UL(beq); UL(cwrap); UL(fbmask); UL(film); UL(filmon); UL(filmsz); UL(filmth);
 #undef UL
     for (int k = 1; k <= 6; k++) { char nm[16]; snprintf(nm, sizeof nm, "u_mip%d", k); U.mip[k] = glGetUniformLocation(prog, nm); }
     cu_dst = glGetUniformLocation(cprog, "u_dst"); cu_src = glGetUniformLocation(cprog, "u_src");
     cu_tex = glGetUniformLocation(cprog, "u_tex"); cu_alpha1 = glGetUniformLocation(cprog, "u_alpha1");
     glUseProgram(prog); glUniform1i(U.tex, 0);
     for (int k = 1; k <= 6; k++) glUniform1i(U.mip[k], k);   /* mip levels 1..6 on texture units 1..6 */
+    glUniform1i(U.film, 7);
     glUseProgram(cprog); glUniform1i(cu_tex, 0);
     if ((pprog = link_prog(cvs_src, pfs_src))) {
         pu_dst = glGetUniformLocation(pprog, "u_dst"); pu_src = glGetUniformLocation(pprog, "u_src");

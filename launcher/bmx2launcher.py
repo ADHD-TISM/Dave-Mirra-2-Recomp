@@ -1601,6 +1601,8 @@ SETTINGS = [
      "1 = a wider 3D view shown at 16:9 (the menus and on-screen text are stretched)"),
     ("aspect", "Video", "Aspect ratio", "choice", ["4:3", "stretch"], "4:3",
      "4:3 = console shape with black bars, stretch = fill the window"),
+    ("videos", "Video", "Videos", "choice", ["sharp", "original"], "sharp",
+     "sharp = the movies with their compression blocks smoothed and enlarged crisply; original = as the PS2 showed them"),
     ("filter", "Video", "Picture filter", "choice", ["smooth", "nearest", "bilinear", "sharp"], "smooth",
      "How the picture is fitted to the window: smooth = area average (supersampling above 1x), nearest = sharp pixels, "
      "bilinear = one blended tap, sharp = sharp bilinear (whole-number pixel enlargement, blended only where pixels meet; "

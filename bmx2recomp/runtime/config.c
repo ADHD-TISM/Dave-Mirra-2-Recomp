@@ -25,7 +25,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
         [CFG_LS_UP] = { PS_LSU }, [CFG_LS_DOWN] = { PS_LSD }, [CFG_LS_LEFT] = { PS_LSL }, [CFG_LS_RIGHT] = { PS_LSR }, \
         [CFG_RS_UP] = { PS_RSU }, [CFG_RS_DOWN] = { PS_RSD }, [CFG_RS_LEFT] = { PS_RSL }, [CFG_RS_RIGHT] = { PS_RSR } }
 bmx2_cfg g_cfg = {
-    .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
+    .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .videos_sharp = 1, .stretch = 0, .filter = FILTER_SMOOTH,
     .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad1 = 1, .pad2 = 1, .rumble = 1, .deadzone = -1, .audio_latency = 1, .skip_intro = SKIP_INTRO_AFTER_FIRST,
     .keys = KEY_DEFAULTS,
     .padmap = PAD_DEFAULTS,
@@ -237,6 +237,7 @@ static void set(const char *k, char *v, int line) {
         int w, h;
         if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) { g_cfg.window_w = w; g_cfg.window_h = h; }
     }
+    else if (!_stricmp(k, "videos")) g_cfg.videos_sharp = _stricmp(v, "original") != 0;   /* sharp | original */
     else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = !strcmp(v, "2") || !_stricmp(v, "borderless") ? FULL_BORDERLESS : as_bool(v) ? FULL_ON : FULL_OFF;
     else if (!_stricmp(k, "aspect")) g_cfg.stretch = !_stricmp(v, "stretch");
     else if (!_stricmp(k, "log_level")) {   /* normal | verbose (main.c turns on the card, pad and frame logs) */

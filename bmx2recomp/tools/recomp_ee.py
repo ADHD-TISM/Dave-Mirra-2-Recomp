@@ -430,8 +430,10 @@ def cond(i):
 
 # functions that start with a call to the runtime's ee_hook(addr) (runtime/main.c),
 # which may adjust their arguments or run the body itself (a nonzero return skips it):
-# 0x11dfd0 camera aspect setter, 0x101068 view frustum builder (both widescreen)
-HOOKS = {0x0011dfd0, 0x00101068}
+# 0x11dfd0 camera aspect setter, 0x101068 view frustum builder (both widescreen);
+# libmpeg sceMpegCreate 1cf238, Delete 1cf478, GetPicture 1cf4b8, Reset 1cf5f0, its callback call 1cf6c0
+# (runtime/mpeg.c: the native movie decoder)
+HOOKS = {0x0011dfd0, 0x00101068, 0x001cf238, 0x001cf478, 0x001cf4b8, 0x001cf5f0, 0x001cf6c0}
 
 def callexpr(t, entries):
     if t in entries: return f'f_{t:08x}();'

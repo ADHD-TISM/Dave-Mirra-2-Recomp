@@ -198,13 +198,16 @@ static u8 *dma_mem(u32 a) {
     return ee_ram + (a & 0x01fffff0);
 }
 
-/* Move ch4 data into the input FIFO until it is full or the channel stops. */
-static void in_fill(void) {
+/* One quadword from ch4 into dst (its EE address into *src): 1, or 0 when the channel is off or stops here
+ * (STR cleared, ch4 interrupt pending in ipu.irq). Normal mode and source chain, as the IPU reads it. */
+static int ch4_next(u8 *dst, u32 *src) {
     u32 *r = hw_dma_regs(4);
-    while (ipu.in_qw < IN_MAX && (r[0] & 0x100)) {
+    int tags = 0;
+    while (r[0] & 0x100) {
         if ((r[2] & 0xffff) == 0) {
             int chain = ((r[0] >> 2) & 3) == 1;
             if (!chain) goto stop;
+            if (++tags > 4096) { static int said; if (!said++) LOG("ipu: toIPU chain: 4096 tags without data, channel stopped\n"); goto stop; }   /* a loop of empty tags */
             if (!ipu.d4_need_tag) {
                 u32 id = (r[0] >> 28) & 7;
                 if (id == 0 || id == 7 || ((r[0] >> 31) && (r[0] & 0x80))) goto stop;   /* refe/end/IRQ+TIE */
@@ -227,15 +230,32 @@ static void in_fill(void) {
             r[2] = qwc;
             continue;
         }
-        memcpy(ipu.in + ipu.in_qw * 16, dma_mem(r[1]), 16);
-        ipu.in_qw++;
+        memcpy(dst, dma_mem(r[1]), 16);
+        if (src) *src = r[1];
         r[1] += 16; r[2] = (r[2] & ~0xffffu) | ((r[2] - 1) & 0xffff);
-        continue;
+        return 1;
     stop:
         r[0] &= ~0x100u;
         ipu.irq |= 1u << 4;
-        break;
+        return 0;
     }
+    return 0;
+}
+
+/* Move ch4 data into the input FIFO until it is full or the channel stops. */
+int g_ipu_in_off;   /* mpeg.c reads ch4 itself while the native decoder plays a movie */
+static void in_fill(void) {
+    if (g_ipu_in_off) return;
+    while (ipu.in_qw < IN_MAX && ch4_next(ipu.in + ipu.in_qw * 16, 0)) ipu.in_qw++;
+}
+
+/* mpeg.c: up to max quadwords of ch4 into dst, each one's EE address into src[]; raises the ch4 interrupt
+ * when the channel stops, as the IPU path does at its next poll. */
+int ipu_ch4_read(u8 *dst, u32 *src, int max) {
+    int n = 0;
+    while (n < max && ch4_next(dst + 16 * n, src + n)) n++;
+    if (ipu.irq & (1u << 4)) { ipu.irq &= ~(1u << 4); dmac_raise(4); }
+    return n;
 }
 
 /* Push the output FIFO into memory while ch3 is running. */
@@ -405,6 +425,7 @@ static void idct(const s32 *in, s16 *out, int stride, int lo, int hi) {
             out[y * stride + x] = (s16)(r < lo ? lo : r > hi ? hi : r);
         }
 }
+void ipu_idct(const s32 *in, s16 *out, int stride, int lo, int hi) { idct(in, out, stride, lo, hi); }
 
 /* One macroblock of blocks into a RAW16 macroblock (Y 16x16, Cb 8x8, Cr 8x8). */
 static int decode_mb(s16 *mb, int intra, int cbp, int dct_field, int qs) {
@@ -430,9 +451,8 @@ static void dc_reset(void) { ipu.dc_pred[0] = ipu.dc_pred[1] = ipu.dc_pred[2] = 
 /* ---- colour space conversion -------------------------------------------- */
 static u8 clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
-static void csc_mb(const u8 *y, const u8 *cb, const u8 *cr, int rgb16, int dither) {
+static void csc_px(const u8 *y, const u8 *cb, const u8 *cr, int rgb16, int dither, u32 *rgba) {
     static const int dith[4][4] = { {-4,0,-3,1}, {2,-2,3,-1}, {-3,1,-4,0}, {3,-1,2,-2} };
-    u32 rgba[256];
     for (int py = 0; py < 16; py++)
         for (int px = 0; px < 16; px++) {
             int Y = y[py * 16 + px] - 16, U = cb[(py >> 1) * 8 + (px >> 1)] - 128, V = cr[(py >> 1) * 8 + (px >> 1)] - 128;
@@ -445,6 +465,21 @@ static void csc_mb(const u8 *y, const u8 *cb, const u8 *cr, int rgb16, int dithe
             else if (R < ipu.th1 && G < ipu.th1 && B < ipu.th1) A = 0x40;
             rgba[py * 16 + px] = R | G << 8 | B << 16 | (u32)A << 24;
         }
+}
+
+/* ---- shared with the native movie decoder (mpeg.c) ------------------------ */
+void ipu_csc_rgba(const u8 *y, const u8 *cb, const u8 *cr, u32 *rgba) { csc_px(y, cb, cr, 0, 0, rgba); }
+void ipu_thresholds(u32 *th0, u32 *th1) { *th0 = ipu.th0; *th1 = ipu.th1; }   /* SETTH: the alpha thresholds (film.c) */
+const u32 *ipu_lut(int k) {   /* 0 mbai, 1-3 mb type I/P/B, 5 cbp, 6 motion, 7 dc luma, 8 dc chroma, 9 B14, 10 B15 */
+    static const u32 *const t[] = { lut_mbai, lut_mbt[1], lut_mbt[2], lut_mbt[3], 0, lut_cbp, lut_mc, lut_dcl, lut_dcc, lut_b14, lut_b15 };
+    return k >= 0 && k < 11 ? t[k] : 0;
+}
+const u8 *ipu_zigzag(void) { return zigzag; }
+const u8 *ipu_default_intra(void) { return default_intra; }
+
+static void csc_mb(const u8 *y, const u8 *cb, const u8 *cr, int rgb16, int dither) {
+    u32 rgba[256];
+    csc_px(y, cb, cr, rgb16, dither, rgba);
     if (!rgb16) { out_bytes((const u8 *)rgba, 1024); return; }
     u16 o[256];
     for (int k = 0; k < 256; k++) {
@@ -700,6 +735,11 @@ static u32 ctrl_value(void) {
     return (ipu.ctrl & 0x07ffff00u) | ifc | (u32)ipu.out_qw << 4 | (u32)ipu.busy << 31;
 }
 
+/* mpeg.c's view of the stream position for the game's time stamp callback: while view_thread runs (not in an
+ * interrupt), its reads of IPU_BP and D4_MADR (hw.c) return these; every other reader sees the real ones */
+int g_ipu_view_thread = -1, g_ipu_bp_view; u32 g_ipu_madr_view;
+int kernel_current_thread(void);
+int ipu_view_active(void) { return g_ipu_view_thread >= 0 && kernel_current_thread() == g_ipu_view_thread; }
 u32 ipu_read32(u32 off) {
     run();
     int fp = ipu.in_qw < 2 ? ipu.in_qw : 2, ifc = ipu.in_qw - fp;
@@ -707,7 +747,8 @@ u32 ipu_read32(u32 off) {
     case 0x2000: return ipu.data;
     case 0x2004: return (u32)ipu.busy << 31;
     case 0x2010: return ctrl_value();
-    case 0x2020: return (u32)ipu.bp | (u32)ifc << 8 | (u32)fp << 16;
+    case 0x2020: if (ipu_view_active()) return (u32)g_ipu_bp_view;   /* mpeg.c, during the game's time stamp callback */
+        return (u32)ipu.bp | (u32)ifc << 8 | (u32)fp << 16;
     case 0x2030: return peek_avail(32);
     case 0x2034: return (ipu.in_qw * 128 - ipu.bp < 32) ? 0x80000000u : 0;
     }

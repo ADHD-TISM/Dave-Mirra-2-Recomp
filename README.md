@@ -26,6 +26,7 @@ from your disc, and the Android app imports it. See [ANDROID.md](ANDROID.md).
 - Keyboard and Xbox-style gamepads. PlayStation pads (DualShock 4,
   DualSense) should work but are untested; please report (see Controls).
 - Higher internal resolution (2x to 8x, or matched to the window); window mode Windowed, Fullscreen or Borderless.
+- Sharper movies: compression blocks smoothed and the small movie pictures enlarged crisply (Videos: Sharp or Original).
 
 Known gaps: none seen in play. A few rarely used PS2 graphics features
 (destination alpha test, dithering, some blend factors) are left out or

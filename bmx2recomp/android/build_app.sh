@@ -11,7 +11,7 @@ CC="$NDK/toolchains/llvm/prebuilt/$H/bin/clang$X"
 [ -x "$CC" ] || { echo "no NDK clang at $CC (set NDK)"; exit 1; }
 O=build/android-$ABI${GS:+-$GS}; rm -rf $O/obj; mkdir -p $O/obj
 CF="--target=$T ${OPT:--O2} -g -fPIC -ffp-contract=off -fsigned-char -fno-strict-aliasing -fwrapv -DBMX2_GAME_HOST -Iruntime -Iandroid -Wall -Wno-unused-but-set-variable -Wno-unused-function -Wno-misleading-indentation -Wno-deprecated-declarations"
-SRC="android/game_host.c android/plat_android.c android/adpf.c"
+SRC="android/game_host.c android/plat_android.c android/adpf.c android/vu0_compat.c"
 # GS=null: no picture, for the exactness test (android/gs_null.c); else runtime/gs_gl.c on OpenGL ES
 SKIP=none; if [ "$GS" = null ]; then SRC="$SRC android/gs_null.c"; SKIP=gs_gl; fi
 [ ! -f android/app/jni.c ] || SRC="$SRC android/app/jni.c"

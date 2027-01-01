@@ -21,6 +21,7 @@ typedef struct {
     int scale_match;        /* scale = match: the internal resolution follows the picture's size on screen */
     int window_w, window_h; /* client size; 0 = default */
     int fullscreen;         /* FULL_*: how the window covers its monitor at the start */
+    int videos_sharp;       /* bmx2.ini videos = sharp (1, the default) | original: movies cleaned and enlarged (film.c) */
     int skip_intro;         /* SKIP_INTRO_*: when to press Start for the player during the boot movies */
     int intro_seen;         /* bmx2.ini intro_seen = 1: the boot movies played once (after_first then skips them) */
     int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */

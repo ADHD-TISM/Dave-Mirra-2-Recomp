@@ -43,7 +43,7 @@ static volatile int open_by_esc;   /* the open request came from Escape alone (p
 /* ---- items ---------------------------------------------------------------------- */
 /* in tab order: a tab is the rows from its first one to the next tab's */
 enum { IT_RESUME, IT_RESET, IT_EXIT,
-       IT_FULL, IT_SCALE, IT_FILTER, IT_VSYNC, IT_WIDE, IT_ASPECT, IT_MONITOR,
+       IT_FULL, IT_SCALE, IT_FILTER, IT_VIDEOS, IT_VSYNC, IT_WIDE, IT_ASPECT, IT_MONITOR,
        IT_VOLUME,
        IT_PAD1, IT_PAD2, IT_RUMBLE, IT_DEADZONE, IT_REMAP, IT_KEYS,
        IT_LOGS, IT_COPYLOG, IT_ABOUT, IT_N };
@@ -53,7 +53,7 @@ static const char *const tab_name[TAB_N] = { "Game", "Display", "Sound", "Contro
 static int tab_of(int i) { int t = 0; while (i >= tab_first[t + 1]) t++; return t; }
 static const char *const label[IT_N] = {
     "Resume", "Reset settings", "Exit game",
-    "Window mode", "3D resolution", "Filter", "Vsync", "Widescreen", "Picture shape", "Monitor",
+    "Window mode", "3D resolution", "Filter", "Videos", "Vsync", "Widescreen", "Picture shape", "Monitor",
     "Volume",
     "Player 1", "Player 2", "Vibration", "Stick deadzone", "Remap controller", "Remap keyboard and mouse",
     "Open log folder", "Copy log", "Version and licences",
@@ -78,6 +78,7 @@ static const char *const help[IT_N] = {
     [IT_VSYNC] = "Shows frames in step with the screen, which stops tearing.",
     [IT_SCALE] = "Higher is sharper and needs a faster graphics card. If the game slows down, lower this.",
     [IT_FILTER] = "How the picture is scaled to the window.",
+    [IT_VIDEOS] = "Sharp smooths the blocks in the movies and enlarges them crisply. Original shows them as the PS2 did.",
     [IT_WIDE] = "On widens the 3D view to 16:9. A change can wait for the next race.",
     [IT_ASPECT] = "Keep shape leaves black bars where the picture does not fit. Stretch fills the window.",
     [IT_VOLUME] = "The volume of the whole game.",
@@ -248,7 +249,7 @@ static int monitor_index(void) {   /* 0 Auto, 1 Primary, 2 + n a monitor by its 
 extern char g_version[64];   /* main.c: BMX2_VERSION, or "development build" */
 static int logs_state;   /* Log folder row: 0 not used yet, 1 opened, -1 could not open */
 static const char *const ini_key[IT_N] = {
-    [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
+    [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_VIDEOS] = "videos", [IT_FULL] = "fullscreen",
     [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_VOLUME] = "volume", [IT_PAD1] = "pad1",
     [IT_RUMBLE] = "rumble", [IT_PAD2] = "pad2", [IT_MONITOR] = "monitor", [IT_DEADZONE] = "deadzone",
 };
@@ -267,6 +268,7 @@ static void set_default(int i) {
     case IT_WIDE: g_cfg.widescreen = 0; break;
     case IT_ASPECT: g_cfg.stretch = 0; break;
     case IT_FILTER: __atomic_store_n(&g_cfg.filter, FILTER_SMOOTH, __ATOMIC_RELEASE); break;   /* the presenting thread reads it */
+    case IT_VIDEOS: __atomic_store_n(&g_cfg.videos_sharp, 1, __ATOMIC_RELEASE); break;
 #ifdef __ANDROID__   /* there the row changes nothing, so nothing is saved */
     case IT_FULL: return;
 #else
@@ -303,6 +305,7 @@ static int choice(int i, int *n) {
     case IT_FULL: *n = FULL_N; return gsgl_is_fullscreen();
     case IT_SCALE: { int s = gsgl_scale_setting(); *n = gsgl_scale_max() + 1; return !s || s >= *n ? *n - 1 - (s != 0) : s - 1; }
     case IT_FILTER: *n = FILTER_N; return g_cfg.filter;
+    case IT_VIDEOS: *n = 2; return !g_cfg.videos_sharp;   /* Sharp, Original */
     case IT_VSYNC: *n = 2; return g_cfg.vsync;
     case IT_WIDE: *n = 2; return g_cfg.widescreen;
     case IT_ASPECT: *n = 2; return g_cfg.stretch;
@@ -325,6 +328,7 @@ static void value_text(int i, char *out, size_t n) {
                            g_cfg.widescreen != ws_active() ? ", next race" : ""); break;
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "Stretch to window" : "Keep shape"); break;
     case IT_FILTER: snprintf(out, n, "%s", filter_label[g_cfg.filter]); break;
+    case IT_VIDEOS: snprintf(out, n, "%s", g_cfg.videos_sharp ? "Sharp" : "Original"); break;
     case IT_FULL: { int f = gsgl_is_fullscreen();
                     snprintf(out, n, "%s", f == FULL_BORDERLESS ? "Borderless" : f ? "Fullscreen" : "Windowed"); break; }
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
@@ -481,6 +485,7 @@ static void ini_value(int i, char *out, size_t n) {
     switch (i) {
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "stretch" : "4:3"); break;
     case IT_FILTER: snprintf(out, n, "%s", filter_ini[g_cfg.filter]); break;
+    case IT_VIDEOS: snprintf(out, n, "%s", g_cfg.videos_sharp ? "sharp" : "original"); break;
     case IT_FULL: snprintf(out, n, "%d", gsgl_is_fullscreen()); break;
     case IT_SCALE: { int s = gsgl_scale_setting(); if (!s) snprintf(out, n, "match"); else snprintf(out, n, "%d", s); break; }
     case IT_VOLUME: snprintf(out, n, "%d", g_spu_volume); break;
@@ -499,6 +504,7 @@ static void change(int i, int dir) {
     case IT_WIDE: g_cfg.widescreen = !g_cfg.widescreen; break;
     case IT_ASPECT: g_cfg.stretch = !g_cfg.stretch; break;
     case IT_FILTER: __atomic_store_n(&g_cfg.filter, (g_cfg.filter + dir + FILTER_N) % FILTER_N, __ATOMIC_RELEASE); break;
+    case IT_VIDEOS: __atomic_store_n(&g_cfg.videos_sharp, !g_cfg.videos_sharp, __ATOMIC_RELEASE); break;   /* from the next picture */
 #ifdef __ANDROID__   /* there the row changes nothing, so nothing is saved */
     case IT_FULL: return;
 #else

@@ -93,6 +93,82 @@ in the old wait either and still act at once.
   polls the card on the title screen too.
 - FSR 1 is not offered: branch claude/fsr1-wip, see its NOTES.md "FSR 1 swap stall".
 
+## VU0 macro ops inline (2026-12-24, native-PC step 1, not committed)
+- COP2 macro ops in EE code were an out-of-line scalar interpreter call per instruction (vu0.c);
+  PROF in Woodward Camp (frames 5800-8400): vu0_macro 9.1% of the main thread's samples.
+- runtime/vu0_macro.h (from the WRC recomp, minus its MAC/status flags: this game's vu0.c never set
+  them, and results must stay bit-identical): vu0_macro is static always_inline SSE, included from
+  ee.h; generated code passes a constant word, so clang folds decode, masks and registers. Integer
+  ops, VCALLMS(R), MR32, LQI/SQI/LQD/SQD, MTIR/MFIR, ILWR/ISWR, random call vu0_macro_ref (the old
+  code). arm64: sse_neon.h has every intrinsic used.
+- Android: BMX2_GAME_ABI 3 (game files import vu0_macro_ref now); android/vu0_compat.c keeps an
+  exported vu0_macro in the app so an ABI 2 libgame.so still loads and is refused by version.
+- Checked: random-state harness (scratch vu0_harness.c, 4M ops with inf/nan/denormal/edge values,
+  vu0_macro vs vu0_macro_ref) 0 mismatches; the scripted route (NOTES "Pad", 8400 frames turbo,
+  GS_SHOT_EVERY=50) 167 of 167 pictures byte-identical to v1.0.6 and the same 4528935 GS commands
+  queued. Main-thread busy samples in the level 42.7% -> 32.0% (~24% less EE work).
+
+## Native movie decoder (2026-12-24, native-PC step 2, not committed)
+- runtime/mpeg.c (from the Mat Hoffman 2 recomp) replaces libmpeg's sceMpegGetPicture (fn 1cf4b8) with an
+  MPEG-2 video decoder in C. Hooks (recomp_ee.py HOOKS, main.c ee_hook -> mpeg_hook): 1cf238 Create,
+  1cf478 Delete, 1cf4b8 GetPicture, 1cf5f0 Reset, 1cf6c0 libmpeg's callback dispatcher (MOVIE_LOG only).
+  libmpeg's functions were found by a masked byte match against MH2's (scratch findlib.py).
+- Data path as the game built it: ch4 is a source chain over the game's ring; ipu.c's own reader
+  (ch4_next, exported as ipu_ch4_read, with each quadword's EE address) feeds the decoder, and ipu.c stops
+  reading ch4 meanwhile (g_ipu_in_off). Callbacks go through libmpeg's own dispatcher with its data:
+  no data (fn 1cf710 -> game 10f7e8: lets the demux thread run, then 10fea0 starts ch4 on the ring); if
+  still dry, time passes to the next event (as the kernel's idle loop) and it asks again; 600 dry frames
+  end the movie. Time stamp (type 5) once per picture at its first slice start code, with D4_MADR and
+  IPU_BP (g_ipu_bp_view) showing that byte, because the game's callback (fn 110878) computes the stream
+  position from them. Background (type 4) once per GetPicture. StopDMA/RestartDMA (2/3) only served the
+  IPU's CSC and are not called.
+- mp fields as libmpeg (fn 1d5258): width, height, count = shown - 1, pts/dts of the shown picture's
+  buffer, flags = type | structure << 3 | repeat_first_field << 5 | top_field_first << 6 |
+  progressive_frame << 7 | progressive_sequence << 8. pad.c's intro skip counters (g_ipu_decodes,
+  g_ipu_last_frame) are fed by the native output too.
+- Differences from MH2's decoder: frame pictures with field DCT and field prediction (INTRO.PSS has
+  frame_pred_frame_dct 0); no rounding quirk (this libmpeg's MC routines, fn 1d1970-1d2608, round as
+  ISO 13818-2; MH2's quirk made 760 boot pictures differ).
+- MOVIE_DECODER=ipu runs the old path. MOVIE_LOG=1 logs per picture a CRC-32 and the mp fields, and
+  every libmpeg callback (time stamps with the position the game computes), on either path.
+  MOVIE_SWAP=<NAME.PSS> (iop.c, test switch) opens that movie in place of ACCLAIM.PSS.
+- Waiting for data: after the no-data callback, time passes in steps of 50000 cycles (about libmpeg's
+  5000 IPU polls between two callbacks). Jumping straight to the next event instead showed every movie
+  picture 1 frame later than v1.0.6; with the steps every GetPicture runs on the same frame as on the IPU
+  path, and a frame-by-frame capture of frames 130-1498 is identical to v1.0.6.
+- Robustness (Codex rounds): ch4_next stops a chain after 4096 tags without data; one GetPicture pulls
+  at most 32 MB, then the stream ends (bits read as 0, so every loop stops); 1 MB per refill; a time
+  stamp register view only for the calling thread (ipu_view_active), never a write to D4_MADR.
+- Checked (turbo, MOVIE_LOG on both paths, scratch permovie.py / cmpcrc.py): boot movies 1664 of 1664
+  pictures byte-identical (ACCLAIM 92, ZINTRO 486, INTRO 1086); all 14 rider movies (MOVIE_SWAP)
+  12898 of 12898; all 1666 time-stamp positions identical; 0 underruns in every turbo run; the scripted
+  route 167 of 167 pictures identical to v1.0.6. Real time (boot, 3600 frames, 2 other games running on
+  the PC): native 0 and 1 underruns, 0-1 frames over 17 ms, 99th percentile 5.2-5.5 ms; IPU path 2
+  underruns, worst frame 30 ms (frame 141, the first movie picture), 99th percentile 12.0 ms.
+  Known: 3 of 1666 PTS values land one picture off (the game's demux thread fills its time-stamp table at
+  a slightly different moment); at the end of TODD.PSS the IPU path shows the last picture one extra time
+  (1 more GetPicture before the game moves on). Pictures are unaffected.
+
+## Sharper movies (2026-12-29, owner: "The Acclaim needs to be cleaner", not committed)
+- Asked for after the native decoder's hand test: ACCLAIM.PSS is 256x128 and drawn over the whole 640x224 frame
+  (about 11x on a 1440-line screen), so its 8x8 blocks and 2x2 colour blocks showed. The decoded pictures were
+  already identical to v1.0.6: this is new, on top. bmx2.ini `videos = sharp` (default) | `original`; menu
+  Display "Videos"; RecompLauncher "Videos".
+- runtime/film.c: mpeg.c output() puts each whole picture (planes + the RGBA the game uploads) in a ring of 8,
+  EE thread, under an SRW lock. gs_gl.c texture_from_memory_: a PSMCT32 texture of 64x64 or more whose texels
+  match a ring picture (all but 1 in 256; the game writes 8 texels of something else at the bottom right of
+  ZINTRO's 512x256 texture, and shows a picture or two older than the newest) gets a film texture: the picture
+  deblocked (8x8 edges with a small step and flat sides, H.264-like weak filter), brightness unsharp-masked
+  (3x3, 0.8, not under a 1-step difference), chroma brought to full size bilinearly (centred 4:2:0), stored as
+  Y, Cb, Cr. The batch then samples it in the shader (u_filmon, unit 7): Catmull-Rom 16 taps at each pixel,
+  the IPU's integer CSC formula in floats, th0/th1 alpha. Only plain draws: no mipmaps, wrap modes 0/1, no
+  region growth. The movie batch is a 640x224 quad with STQ coordinates (fst 0), texture 1ba0 (ACCLAIM) or
+  1da0 (ZINTRO, INTRO), 4 copies a frame (two targets).
+- Checked: 714 of 715 boot movie pictures to frame 1700 drawn sharp (log line "gs: movies: N pictures, M made
+  sharp, B batches drawn from them"); window shots at 4x (scratch acc/cmp*.png). Real time to frame 1700,
+  sharp vs original: 0 frames over 17 ms both, worst 4.8 vs 3.6 ms, 99th percentile 3.3 vs 2.7 ms, 0
+  underruns. MOVIE_DECODER=ipu: not sharp (only mpeg.c fills the ring).
+
 ## State (2026-11-30): v1.0.0, complete
 The user played by hand (about 26 minutes, what was played not recorded)
 and found everything working; the log had no warning lines. v0.2.5 moved

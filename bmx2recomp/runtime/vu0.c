@@ -25,7 +25,7 @@ static void vf_get(int n, float *o) {
     for (int c = 0; c < 4; c++) o[c] = fpu_fix(ee.vf[n].f[c]);
 }
 
-void vu0_macro(u32 w) {
+void vu0_macro_ref(u32 w) {   /* reference; ee.h inlines vu0_macro (vu0_macro.h) */
     int dest = (w >> 21) & 15, ft = (w >> 16) & 31, fs = (w >> 11) & 31, fd = (w >> 6) & 31, fn = w & 63, bc = w & 3;
     float S[4], T[4], R[4], A[4];
     vf_get(fs, S); vf_get(ft, T);

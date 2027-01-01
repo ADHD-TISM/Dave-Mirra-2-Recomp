@@ -597,6 +597,7 @@ u32 cop0_read(int r) {
     return ee.cop0[r];
 }
 void cop0_write(int r, u32 v) { ee.cop0[r] = v; }
+int kernel_current_thread(void) { return in_intr ? -1 : cur; }   /* -1 inside an interrupt handler (mpeg.c register view) */
 void ee_ei(void) { ee.intr_enabled = 1; if (pending_intc | pending_dmac) ee.next_event = 0; }
 void ee_di(void) { ee.intr_enabled = 0; }
 void ee_eret(void) { LOG("ee: eret executed\n"); }

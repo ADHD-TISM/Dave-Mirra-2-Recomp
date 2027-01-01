@@ -192,6 +192,7 @@ static u32 io_read32_raw(u32 a) {
         }
         if (off >= 0x2000 && off < 0x3000) return ipu_read32(off);
         int reg, c = dma_chan(off, &reg);
+        if (c == 4 && reg == 1) { extern u32 g_ipu_madr_view; int ipu_view_active(void); if (ipu_view_active()) return g_ipu_madr_view; }   /* mpeg.c time stamp */
         if (c >= 0) return dma_regs[c][reg];
         switch (off) {
         case 0xe000: return dmac_ctrl;
